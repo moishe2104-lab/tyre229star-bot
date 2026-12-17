@@ -1,2 +1,2 @@
-python-telegram-bot
-python-dotenv
+python-telegram-bot[webhooks]>=22,<23
+python-dotenv>=1.0
