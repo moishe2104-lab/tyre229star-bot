@@ -1,6 +1,8 @@
+
 import os
 import re
 import logging
+
 from dotenv import load_dotenv
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
@@ -17,11 +19,14 @@ load_dotenv()
 TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_CHAT_ID = int(os.getenv("ADMIN_CHAT_ID", "0"))
 
-# Реквизиты хранятся в файле .env, а не в этом коде.
-MONOBANK_CARD = "4441114433830922"
-PRIVATBANK_CARD = "5457082521949581"
-PUMB_CARD = "5355280224650661"
+MONOBANK_CARD = os.getenv("MONOBANK_CARD", "")
+PRIVATBANK_CARD = os.getenv("PRIVATBANK_CARD", "")
+PUMB_CARD = os.getenv("PUMB_CARD", "")
 
+RENDER_HOSTNAME = os.getenv("RENDER_EXTERNAL_HOSTNAME")
+PORT = int(os.getenv("PORT", "10000"))
+WEBHOOK_PATH = os.getenv("WEBHOOK_PATH", "tyre229-webhook")
+WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "")
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -73,7 +78,7 @@ def payment_text():
         "",
         "💸 После оплаты отправь квитанцию в личные сообщения: @TYRE229",
         "",
-        "⭐ После получения звёзд, пожалуйста, отправь скриншот, подтверждающий их получение, и отзыв в личные сообщения: @TYRE229.",
+        "⭐ После получения звёзд отправь скриншот и отзыв в личные сообщения: @TYRE229.",
     ])
     return "\n".join(lines)
 
@@ -106,6 +111,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif data == "buy":
         keyboard = []
         values = list(PRICES.keys())
+
         for i in range(0, len(values), 2):
             row = [
                 InlineKeyboardButton(
@@ -119,19 +125,26 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         keyboard.append([
             InlineKeyboardButton("❌ Отмена", callback_data="cancel")
         ])
+
         await query.message.reply_text(
             "⭐ Выбери количество звёзд:",
             reply_markup=InlineKeyboardMarkup(keyboard),
         )
 
     elif data.startswith("stars_"):
-        stars = int(data.split("_", 1)[1])
+        try:
+            stars = int(data.split("_", 1)[1])
+        except ValueError:
+            await query.message.reply_text("Неверное количество звёзд.")
+            return
+
         if stars not in PRICES:
             await query.message.reply_text("Такого количества нет в прайсе.")
             return
 
         context.user_data["stars"] = stars
         context.user_data["step"] = "username"
+
         await query.message.reply_text(
             f"Ты выбрал {stars} ⭐ за {PRICES[stars]} грн 💸\n\n"
             "Теперь отправь свой Telegram username.\n"
@@ -158,14 +171,11 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"📱 Имя: {user.full_name}"
         )
 
-        # Сначала показываем покупателю реквизиты независимо от настройки админа.
         await query.message.reply_text(
             "✅ Заказ оформлен!\n\n" + payment_text(),
             reply_markup=main_menu(),
         )
 
-        # Уведомление администратору — отдельное действие; его ошибка
-        # не должна мешать показу реквизитов покупателю.
         if ADMIN_CHAT_ID:
             try:
                 await context.bot.send_message(
@@ -175,7 +185,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             except Exception:
                 logging.exception("Не удалось отправить заказ администратору")
         else:
-            logging.warning("ADMIN_CHAT_ID не настроен: уведомление администратору пропущено")
+            logging.warning("ADMIN_CHAT_ID не настроен")
 
         context.user_data.clear()
 
@@ -195,12 +205,12 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.message.reply_text(payment_text())
 
 
-
 async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if context.user_data.get("step") != "username":
         return
 
     username = update.message.text.strip()
+
     if not re.fullmatch(r"@?[A-Za-z0-9_]{5,32}", username):
         await update.message.reply_text(
             "❌ Неверный username. Попробуй ещё раз."
@@ -242,9 +252,19 @@ async def get_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 def main():
     if not TOKEN:
-        raise ValueError("Не указан BOT_TOKEN в файле .env")
+        raise ValueError("Не задан BOT_TOKEN в переменных Render")
+
+    if not RENDER_HOSTNAME:
+        raise ValueError("Render не передал RENDER_EXTERNAL_HOSTNAME")
+
+    if not WEBHOOK_SECRET:
+        raise ValueError("Не задан WEBHOOK_SECRET в переменных Render")
+
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", WEBHOOK_SECRET):
+        raise ValueError("WEBHOOK_SECRET содержит недопустимые символы")
 
     app = Application.builder().token(TOKEN).build()
+
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("id", get_id))
     app.add_handler(CallbackQueryHandler(buttons))
@@ -253,8 +273,18 @@ def main():
         get_text,
     ))
 
-    print("TYRE229 STARS запущен!")
-    app.run_polling()
+    webhook_url = f"https://{RENDER_HOSTNAME}/{WEBHOOK_PATH}"
+
+    logging.info("Запуск TYRE229 STARS через Webhook")
+
+    app.run_webhook(
+        listen="0.0.0.0",
+        port=PORT,
+        url_path=WEBHOOK_PATH,
+        webhook_url=webhook_url,
+        secret_token=WEBHOOK_SECRET,
+        allowed_updates=Update.ALL_TYPES,
+    )
 
 
 if __name__ == "__main__":
