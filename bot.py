@@ -3,6 +3,7 @@ import os
 import re
 import asyncio
 import logging
+import random
 import psycopg
 
 from dotenv import load_dotenv
@@ -71,6 +72,21 @@ def init_db():
                 active BOOLEAN NOT NULL DEFAULT TRUE
             )
         """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS orders (
+                id BIGSERIAL PRIMARY KEY,
+                user_id BIGINT NOT NULL,
+                chat_id BIGINT NOT NULL,
+                stars INTEGER NOT NULL,
+                base_price INTEGER NOT NULL,
+                amount_kop INTEGER NOT NULL,
+                username TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+
     logging.info("База данных готова")
 
 
@@ -105,6 +121,83 @@ def deactivate_user(user_id):
     unsubscribe_user(user_id)
 
 
+def create_order(user_id, chat_id, stars, username):
+    base_price = PRICES[stars]
+
+    with psycopg.connect(DATABASE_URL) as conn:
+        # Защита от одинаковых сумм при одновременных заказах.
+        conn.execute(
+            "SELECT pg_advisory_xact_lock(%s)",
+            (2292026,),
+        )
+
+        used_cents = {
+            row[0]
+            for row in conn.execute("""
+                SELECT amount_kop % 100
+                FROM orders
+                WHERE base_price = %s
+                  AND status = 'pending'
+            """, (base_price,)).fetchall()
+        }
+
+        available_cents = [
+            cents for cents in range(1, 100)
+            if cents not in used_cents
+        ]
+
+        if not available_cents:
+            raise RuntimeError(
+                "Все варианты копеек для этой цены заняты."
+            )
+
+        cents = random.SystemRandom().choice(available_cents)
+        amount_kop = base_price * 100 + cents
+
+        result = conn.execute("""
+            INSERT INTO orders (
+                user_id, chat_id, stars,
+                base_price, amount_kop, username
+            )
+            VALUES (%s, %s, %s, %s, %s, %s)
+            RETURNING id
+        """, (
+            user_id,
+            chat_id,
+            stars,
+            base_price,
+            amount_kop,
+            username,
+        )).fetchone()
+
+        return result[0], amount_kop
+
+
+def complete_order(order_id):
+    with psycopg.connect(DATABASE_URL) as conn:
+        result = conn.execute("""
+            UPDATE orders
+            SET status = 'completed'
+            WHERE id = %s AND status = 'pending'
+            RETURNING chat_id
+        """, (order_id,)).fetchone()
+
+        return result
+
+
+def reopen_order(order_id):
+    with psycopg.connect(DATABASE_URL) as conn:
+        conn.execute("""
+            UPDATE orders
+            SET status = 'pending'
+            WHERE id = %s AND status = 'completed'
+        """, (order_id,))
+
+
+def format_amount(amount_kop):
+    return f"{amount_kop // 100},{amount_kop % 100:02d}"
+
+
 # ---------- MENU ----------
 
 def main_menu():
@@ -120,7 +213,7 @@ def main_menu():
     return InlineKeyboardMarkup(keyboard)
 
 
-def payment_text():
+def payment_text(amount_kop=None):
     banks = [
         ("⚫ Monobank", MONOBANK_CARD),
         ("🟦 PrivatBank", PRIVATBANK_CARD),
@@ -135,12 +228,22 @@ def payment_text():
         else:
             lines.append(f"{bank_name}: реквизиты не настроены")
 
-    lines.extend([
-        "",
-        "💸 После оплаты отправь квитанцию в личные сообщения: @TYRE229",
-        "",
-        "⭐ После получения звёзд отправь скриншот и отзыв: @TYRE229.",
-    ])
+    if amount_kop is not None:
+        lines.extend([
+            "",
+            "💰 ВАША ИНДИВИДУАЛЬНАЯ СУММА:",
+            f"👉 {format_amount(amount_kop)} грн",
+            "",
+            "⚠️ Оплатите ровно указанную сумму.",
+            "Копейки помогают определить ваш заказ.",
+            "",
+            "После оплаты ожидайте подтверждения.",
+        ])
+    else:
+        lines.extend([
+            "",
+            "Для оформления заказа выбери нужное количество звёзд.",
+        ])
 
     return "\n".join(lines)
 
@@ -172,10 +275,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-async def stop_broadcasts(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-):
+async def stop_broadcasts(update, context):
     unsubscribe_user(update.effective_user.id)
 
     await update.message.reply_text(
@@ -183,10 +283,7 @@ async def stop_broadcasts(
     )
 
 
-async def broadcast(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-):
+async def broadcast(update, context):
     if update.effective_user.id != ADMIN_CHAT_ID:
         await update.message.reply_text(
             "⛔ Эта команда доступна только админу."
@@ -201,20 +298,14 @@ async def broadcast(
     )
 
 
-async def cancel_broadcast(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-):
+async def cancel_broadcast(update, context):
     context.user_data.pop("broadcast_mode", None)
     await update.message.reply_text("Рассылка отменена.")
 
 
 # ---------- PRICE AND ORDERS ----------
 
-async def show_price(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-):
+async def show_price(update, context):
     lines = ["⭐ ПРАЙС TYRE229 STARS", ""]
 
     for stars, price in PRICES.items():
@@ -223,14 +314,75 @@ async def show_price(
     await update.callback_query.message.reply_text("\n".join(lines))
 
 
-async def buttons(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-):
+async def buttons(update, context):
     query = update.callback_query
-    await query.answer()
-
     data = query.data
+
+    # ---------- ADMIN: COMPLETE ORDER ----------
+
+    if data.startswith("done_"):
+        if update.effective_user.id != ADMIN_CHAT_ID:
+            await query.answer(
+                "⛔ Только администратор может выполнить заказ!",
+                show_alert=True,
+            )
+            return
+
+        try:
+            order_id = int(data.split("_", 1)[1])
+            result = complete_order(order_id)
+
+            if not result:
+                await query.answer(
+                    "Заказ уже выполнен или не найден.",
+                    show_alert=True,
+                )
+                return
+
+            chat_id = result[0]
+
+            try:
+                await context.bot.send_message(
+                    chat_id=chat_id,
+                    text=(
+                        "✅ Ваш заказ выполнен!\n\n"
+                        "Спасибо, что воспользовались нашим сервисом "
+                        "TYRE229 STARS! ⭐\n\n"
+                        "Пришлите, пожалуйста, фото полученных звёзд "
+                        "и свой отзыв в личные сообщения: @TYRE229.\n\n"
+                        "Будем благодарны за вашу оценку! ❤️"
+                    ),
+                )
+            except Exception:
+                reopen_order(order_id)
+                logging.exception(
+                    "Не удалось отправить сообщение покупателю"
+                )
+                await query.answer(
+                    "Не удалось написать покупателю. Попробуй ещё раз.",
+                    show_alert=True,
+                )
+                return
+
+            await query.answer("Покупатель получил сообщение!")
+
+            await query.message.edit_reply_markup(
+                reply_markup=None
+            )
+            await query.message.reply_text(
+                f"✅ Заказ №{order_id} отмечен как выполненный."
+            )
+
+        except Exception:
+            logging.exception("Ошибка завершения заказа")
+            await query.answer(
+                "Не удалось завершить заказ.",
+                show_alert=True,
+            )
+
+        return
+
+    await query.answer()
 
     if data == "price":
         await show_price(update, context)
@@ -294,26 +446,51 @@ async def buttons(
             return
 
         user = update.effective_user
+        chat = update.effective_chat
+
+        try:
+            order_id, amount_kop = create_order(
+                user.id,
+                chat.id,
+                stars,
+                username,
+            )
+        except Exception:
+            logging.exception("Не удалось создать заказ")
+            await query.message.reply_text(
+                "Не удалось оформить заказ. Попробуй ещё раз позже."
+            )
+            return
 
         order = (
             "🛒 НОВЫЙ ЗАКАЗ TYRE229 STARS!\n\n"
+            f"🧾 Заказ №{order_id}\n"
             f"⭐ Количество: {stars}\n"
-            f"💰 Цена: {PRICES[stars]} грн\n"
+            f"💰 Обычная цена: {PRICES[stars]} грн\n"
+            f"💵 К оплате: {format_amount(amount_kop)} грн\n"
             f"👤 Получатель: {username}\n"
             f"🆔 Покупатель: {user.id}\n"
             f"📱 Имя: {user.full_name}"
         )
 
-        # Под сообщением с реквизитами кнопок больше нет
         await query.message.reply_text(
-            "✅ Заказ оформлен!\n\n" + payment_text()
+            f"✅ Заказ №{order_id} оформлен!\n\n"
+            + payment_text(amount_kop)
         )
 
         if ADMIN_CHAT_ID:
             try:
+                admin_keyboard = InlineKeyboardMarkup([[
+                    InlineKeyboardButton(
+                        "✅ Заказ выполнен",
+                        callback_data=f"done_{order_id}",
+                    )
+                ]])
+
                 await context.bot.send_message(
                     chat_id=ADMIN_CHAT_ID,
                     text=order,
+                    reply_markup=admin_keyboard,
                 )
             except Exception:
                 logging.exception("Не удалось отправить заказ админу")
@@ -339,10 +516,7 @@ async def buttons(
 
 # ---------- TEXT AND BROADCAST ----------
 
-async def get_text(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-):
+async def get_text(update, context):
     message = update.message
     user = update.effective_user
 
@@ -404,7 +578,8 @@ async def get_text(
         )
         return
 
-    # Оформление заказа
+    # ---------- ORDER USERNAME ----------
+
     if context.user_data.get("step") != "username":
         return
 
@@ -445,15 +620,13 @@ async def get_text(
         f"⭐ Количество: {stars}\n"
         f"💰 Цена: {price} грн\n"
         f"👤 Username: {username}\n\n"
+        "Копейки будут назначены после подтверждения.\n\n"
         "Всё правильно?",
         reply_markup=keyboard,
     )
 
 
-async def get_id(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-):
+async def get_id(update, context):
     await update.message.reply_text(
         f"Твой Telegram ID: {update.effective_user.id}"
     )
