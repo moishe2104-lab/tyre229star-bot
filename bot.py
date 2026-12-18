@@ -1,4 +1,3 @@
-
 import os
 import re
 import logging
@@ -409,8 +408,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"✅ Заказ №{order_id} оформлен!\n\n"
             f"Товар: {product_name}\n"
             f"Получатель: {username}\n\n"
-            + payment_text(amount_kop),
-            reply_markup=main_menu(),
+            + payment_text(amount_kop)
         )
 
         if ADMIN_CHAT_ID:
