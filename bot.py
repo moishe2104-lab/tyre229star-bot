@@ -3,8 +3,8 @@ import os
 import re
 import asyncio
 import logging
-
 import psycopg
+
 from dotenv import load_dotenv
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.error import Forbidden, RetryAfter
@@ -37,6 +37,8 @@ logging.basicConfig(
     level=logging.INFO,
 )
 
+# ---------- PRICES ----------
+
 PRICES = {
     50: 40,
     75: 60,
@@ -51,6 +53,12 @@ PRICES = {
     1000: 800,
 }
 
+GIFTS = [
+    ("🧸 Мишка", "13 ⭐", "12 грн"),
+    ("🌹 Роза", "21 ⭐", "20 грн"),
+    ("🚀 Ракета", "43 ⭐", "38 грн"),
+    ("🏆 Кубок", "85 ⭐", "70 грн"),
+]
 
 # ---------- DATABASE ----------
 
@@ -102,6 +110,7 @@ def deactivate_user(user_id):
 def main_menu():
     keyboard = [
         [InlineKeyboardButton("⭐ Купить звёзды", callback_data="buy")],
+        [InlineKeyboardButton("🎁 Купить подарки", callback_data="gifts")],
         [InlineKeyboardButton("💰 Прайс", callback_data="price")],
         [InlineKeyboardButton("📦 Мои заказы", callback_data="orders")],
         [InlineKeyboardButton("💳 Реквизиты банков", callback_data="payment")],
@@ -136,6 +145,15 @@ def payment_text():
     return "\n".join(lines)
 
 
+def gifts_text():
+    lines = ["🎁 ПРАЙС НА ПОДАРКИ TYRE229 STARS", ""]
+
+    for name, stars, price in GIFTS:
+        lines.append(f"{name} — {stars} — {price}")
+
+    return "\n".join(lines)
+
+
 # ---------- COMMANDS ----------
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -144,7 +162,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     chat = update.effective_chat
 
-    # Сохраняем пользователя при каждом /start
     save_user(user.id, chat.id)
 
     await update.message.reply_text(
@@ -160,6 +177,7 @@ async def stop_broadcasts(
     context: ContextTypes.DEFAULT_TYPE,
 ):
     unsubscribe_user(update.effective_user.id)
+
     await update.message.reply_text(
         "Ты отписался от рассылок. Чтобы снова подписаться, нажми /start."
     )
@@ -170,7 +188,9 @@ async def broadcast(
     context: ContextTypes.DEFAULT_TYPE,
 ):
     if update.effective_user.id != ADMIN_CHAT_ID:
-        await update.message.reply_text("⛔ Эта команда доступна только админу.")
+        await update.message.reply_text(
+            "⛔ Эта команда доступна только админу."
+        )
         return
 
     context.user_data["broadcast_mode"] = True
@@ -209,10 +229,14 @@ async def buttons(
 ):
     query = update.callback_query
     await query.answer()
+
     data = query.data
 
     if data == "price":
         await show_price(update, context)
+
+    elif data == "gifts":
+        await query.message.reply_text(gifts_text())
 
     elif data == "buy":
         keyboard = []
@@ -245,7 +269,9 @@ async def buttons(
             return
 
         if stars not in PRICES:
-            await query.message.reply_text("Такого количества нет в прайсе.")
+            await query.message.reply_text(
+                "Такого количества нет в прайсе."
+            )
             return
 
         context.user_data["stars"] = stars
@@ -278,9 +304,9 @@ async def buttons(
             f"📱 Имя: {user.full_name}"
         )
 
+        # Под сообщением с реквизитами кнопок больше нет
         await query.message.reply_text(
-            "✅ Заказ оформлен!\n\n" + payment_text(),
-            reply_markup=main_menu(),
+            "✅ Заказ оформлен!\n\n" + payment_text()
         )
 
         if ADMIN_CHAT_ID:
@@ -296,6 +322,7 @@ async def buttons(
 
     elif data == "cancel":
         context.user_data.clear()
+
         await query.message.reply_text(
             "Заказ отменён.",
             reply_markup=main_menu(),
@@ -319,7 +346,6 @@ async def get_text(
     message = update.message
     user = update.effective_user
 
-    # Если администратор пишет текст после /broadcast
     if context.user_data.get("broadcast_mode"):
         if user.id != ADMIN_CHAT_ID:
             return
@@ -351,6 +377,7 @@ async def get_text(
 
             except RetryAfter as error:
                 await asyncio.sleep(error.retry_after + 1)
+
                 try:
                     await context.bot.send_message(
                         chat_id=chat_id,
@@ -399,11 +426,18 @@ async def get_text(
     price = PRICES[stars]
 
     keyboard = InlineKeyboardMarkup([
-        [InlineKeyboardButton(
-            "✅ Подтвердить заказ",
-            callback_data="confirm",
-        )],
-        [InlineKeyboardButton("❌ Отменить", callback_data="cancel")],
+        [
+            InlineKeyboardButton(
+                "✅ Подтвердить заказ",
+                callback_data="confirm",
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "❌ Отменить",
+                callback_data="cancel",
+            )
+        ],
     ])
 
     await message.reply_text(
@@ -455,7 +489,9 @@ def main():
     app.add_handler(CommandHandler("broadcast", broadcast))
     app.add_handler(CommandHandler("cancelbroadcast", cancel_broadcast))
     app.add_handler(CommandHandler("stop", stop_broadcasts))
+
     app.add_handler(CallbackQueryHandler(buttons))
+
     app.add_handler(MessageHandler(
         filters.TEXT & ~filters.COMMAND,
         get_text,
