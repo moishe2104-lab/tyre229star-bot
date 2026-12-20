@@ -1,3 +1,4 @@
+
 import os
 import re
 import asyncio
@@ -26,11 +27,6 @@ DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 MONOBANK_CARD = os.getenv("MONOBANK_CARD", "").strip()
 PRIVATBANK_CARD = os.getenv("PRIVATBANK_CARD", "").strip()
 PUMB_CARD = os.getenv("PUMB_CARD", "").strip()
-
-RENDER_HOSTNAME = os.getenv("RENDER_EXTERNAL_HOSTNAME", "").strip()
-PORT = int(os.getenv("PORT", "10000"))
-WEBHOOK_PATH = os.getenv("WEBHOOK_PATH", "tyre229-webhook").strip()
-WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -127,7 +123,7 @@ def init_db():
     logging.info("База данных готова")
 
 
-def save_user(user_id, chat_id):
+def save_user(user_id: int, chat_id: int):
     with db_connect() as conn:
         conn.execute("""
             INSERT INTO users (user_id, chat_id, active)
@@ -137,7 +133,7 @@ def save_user(user_id, chat_id):
         """, (user_id, chat_id))
 
 
-def unsubscribe_user(user_id):
+def unsubscribe_user(user_id: int):
     with db_connect() as conn:
         conn.execute(
             "UPDATE users SET active = FALSE WHERE user_id = %s",
@@ -153,22 +149,18 @@ def get_active_users():
 
 
 def create_order(
-    user_id,
-    chat_id,
-    username,
-    stars,
-    price,
-    product_type,
-    product_name,
-    product_details,
+    user_id: int,
+    chat_id: int,
+    username: str,
+    stars: int,
+    price: int,
+    product_type: str,
+    product_name: str,
+    product_details: str,
 ):
     with db_connect() as conn:
-        conn.execute(
-            "SELECT pg_advisory_xact_lock(%s)",
-            (2292026,),
-        )
+        conn.execute("SELECT pg_advisory_xact_lock(%s)", (2292026,))
 
-        # ИСПРАВЛЕНО: %% — экранированный знак процента для Psycopg.
         rows = conn.execute("""
             SELECT amount_kop %% 100
             FROM orders
@@ -177,10 +169,7 @@ def create_order(
         """, (price,)).fetchall()
 
         used_kopecks = {int(row[0]) for row in rows}
-        available = [
-            n for n in range(1, 100)
-            if n not in used_kopecks
-        ]
+        available = [n for n in range(1, 100) if n not in used_kopecks]
 
         if not available:
             raise RuntimeError(
@@ -215,7 +204,7 @@ def create_order(
         return int(row[0]), amount_kop
 
 
-def get_user_orders(user_id, limit=10):
+def get_user_orders(user_id: int, limit: int = 10):
     with db_connect() as conn:
         return conn.execute("""
             SELECT id, product_name, amount_kop, status
@@ -226,7 +215,7 @@ def get_user_orders(user_id, limit=10):
         """, (user_id, limit)).fetchall()
 
 
-def start_order_completion(order_id):
+def start_order_completion(order_id: int):
     with db_connect() as conn:
         return conn.execute("""
             UPDATE orders
@@ -236,7 +225,7 @@ def start_order_completion(order_id):
         """, (order_id,)).fetchone()
 
 
-def set_order_status(order_id, status):
+def set_order_status(order_id: int, status: str):
     with db_connect() as conn:
         conn.execute(
             "UPDATE orders SET status = %s WHERE id = %s",
@@ -259,7 +248,7 @@ def main_menu():
     return InlineKeyboardMarkup(keyboard)
 
 
-def format_amount(amount_kop):
+def format_amount(amount_kop: int) -> str:
     return f"{amount_kop // 100},{amount_kop % 100:02d}"
 
 
@@ -342,11 +331,7 @@ def gifts_keyboard():
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.clear()
-
-    save_user(
-        update.effective_user.id,
-        update.effective_chat.id,
-    )
+    save_user(update.effective_user.id, update.effective_chat.id)
 
     await update.message.reply_text(
         "⭐ Добро пожаловать в TYRE229 STARS!\n\n"
@@ -380,7 +365,7 @@ async def broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data["broadcast_mode"] = True
 
     await update.message.reply_text(
-        "📢 Отправь текст рассылки одним сообщением.\n"
+        "📢 Отправь текст рассылки одним сообщением.\n\n"
         "Для отмены напиши /cancelbroadcast."
     )
 
@@ -494,6 +479,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
         context.user_data.clear()
+
         context.user_data.update({
             "step": "username",
             "product_type": "stars",
@@ -520,6 +506,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
         context.user_data.clear()
+
         context.user_data.update({
             "step": "username",
             "product_type": "gift",
@@ -572,11 +559,14 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 product_name=product_name,
                 product_details=product_details,
             )
+
         except RuntimeError as error:
             await query.message.reply_text(str(error))
             return
+
         except Exception:
             logging.exception("Не удалось сохранить заказ в PostgreSQL")
+
             await query.message.reply_text(
                 "Не удалось оформить заказ из-за ошибки базы данных. "
                 "Попробуй позже."
@@ -603,7 +593,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         ]])
 
-        # Под сообщением с реквизитами кнопок нет.
+        # Сообщение с реквизитами отправляется без кнопок.
         await query.message.reply_text(
             f"✅ Заказ №{order_id} оформлен!\n\n"
             f"Товар: {product_name}\n"
@@ -635,6 +625,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             rows = get_user_orders(user.id)
         except Exception:
             logging.exception("Не удалось получить заказы пользователя")
+
             await query.message.reply_text(
                 "Не удалось загрузить заказы. Попробуй позже."
             )
@@ -686,6 +677,7 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             users = get_active_users()
         except Exception:
             logging.exception("Не удалось получить список подписчиков")
+
             await message.reply_text(
                 "Не удалось загрузить список получателей из базы данных."
             )
@@ -704,6 +696,7 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     chat_id=chat_id,
                     text=broadcast_text,
                 )
+
                 sent += 1
                 await asyncio.sleep(0.05)
 
@@ -721,9 +714,11 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         text=broadcast_text,
                     )
                     sent += 1
+
                 except Forbidden:
                     unsubscribe_user(user_id)
                     failed += 1
+
                 except Exception:
                     failed += 1
                     logging.exception("Ошибка повторной отправки рассылки")
@@ -791,31 +786,17 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-# ---------------- RENDER WEBHOOK ----------------
+# ---------------- RAILWAY POLLING ----------------
 
 def main():
     if not TOKEN:
-        raise ValueError("Не задан BOT_TOKEN в Environment Render")
+        raise ValueError("Не задан BOT_TOKEN в Variables Railway")
 
     if not ADMIN_CHAT_ID:
-        raise ValueError("Не задан ADMIN_CHAT_ID в Environment Render")
+        raise ValueError("Не задан ADMIN_CHAT_ID в Variables Railway")
 
     if not DATABASE_URL:
-        raise ValueError("Не задан DATABASE_URL в Environment Render")
-
-    if not RENDER_HOSTNAME:
-        raise ValueError("Render не передал RENDER_EXTERNAL_HOSTNAME")
-
-    if not WEBHOOK_SECRET:
-        raise ValueError("Не задан WEBHOOK_SECRET в Environment Render")
-
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", WEBHOOK_SECRET):
-        raise ValueError(
-            "WEBHOOK_SECRET: используй только A-Z, a-z, 0-9, _ и -"
-        )
-
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", WEBHOOK_PATH):
-        raise ValueError("WEBHOOK_PATH содержит недопустимые символы")
+        raise ValueError("Не задан DATABASE_URL в Variables Railway")
 
     init_db()
 
@@ -836,19 +817,11 @@ def main():
 
     app.add_error_handler(error_handler)
 
-    webhook_url = f"https://{RENDER_HOSTNAME}/{WEBHOOK_PATH}"
-
     logging.info(
-        "TYRE229 STARS запускается через Webhook на порту %s",
-        PORT,
+        "TYRE229 STARS запускается на Railway через Telegram Polling"
     )
 
-    app.run_webhook(
-        listen="0.0.0.0",
-        port=PORT,
-        url_path=WEBHOOK_PATH,
-        webhook_url=webhook_url,
-        secret_token=WEBHOOK_SECRET,
+    app.run_polling(
         allowed_updates=Update.ALL_TYPES,
         drop_pending_updates=False,
         bootstrap_retries=5,
