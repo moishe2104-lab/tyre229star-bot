@@ -188,7 +188,10 @@ def create_order(
         """, (price,)).fetchall()
 
         used_kopecks = {int(row[0]) for row in rows}
-        available = [n for n in range(1, 100) if n not in used_kopecks]
+        available = [
+            n for n in range(1, 100)
+            if n not in used_kopecks
+        ]
 
         if not available:
             raise RuntimeError(
@@ -244,6 +247,17 @@ def start_order_completion(order_id: int):
         """, (order_id,)).fetchone()
 
 
+def mark_order_not_completed(order_id: int):
+    with db_connect() as conn:
+        return conn.execute("""
+            UPDATE orders
+            SET status = 'not_completed'
+            WHERE id = %s
+              AND status IN ('pending', 'processing')
+            RETURNING chat_id
+        """, (order_id,)).fetchone()
+
+
 def set_order_status(order_id: int, status: str):
     with db_connect() as conn:
         conn.execute(
@@ -271,8 +285,12 @@ def format_amount(amount_kop: int) -> str:
     return f"{amount_kop // 100}.{amount_kop % 100:02d}"
 
 
-def payment_text(amount_kop=None):
-    card = escape(MONOBANK_CARD) if MONOBANK_CARD else "РЕКВИЗИТЫ НЕ НАСТРОЕНЫ"
+def payment_text(amount_kop=None) -> str:
+    card = (
+        escape(MONOBANK_CARD)
+        if MONOBANK_CARD
+        else "РЕКВИЗИТЫ НЕ НАСТРОЕНЫ"
+    )
 
     lines = [
         "💳 <b>РЕКВИЗИТЫ ДЛЯ ОПЛАТЫ</b>",
@@ -298,6 +316,9 @@ def payment_text(amount_kop=None):
             "",
             "🚨 <b>ВАЖНО! Переводите точно указанную сумму, включая копейки!</b>",
             "⚠️ Не округляйте сумму и не меняйте копейки.",
+            "",
+            "⏳ <b>Заявка действует 15 минут!</b>",
+            "Пожалуйста, оплатите заказ в течение этого времени.",
         ])
 
     return "\n".join(lines)
@@ -337,9 +358,11 @@ def gifts_keyboard():
         )]
         for index, (name, stars, price) in enumerate(GIFTS)
     ]
+
     keyboard.append([
         InlineKeyboardButton("❌ Отмена", callback_data="cancel")
     ])
+
     return InlineKeyboardMarkup(keyboard)
 
 
@@ -396,7 +419,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
     data = query.data or ""
     user = update.effective_user
 
-    # Кнопка администратора: заказ не выполнен.
+    # Администратор нажал «Заказ не выполнен».
     if data.startswith("notdone_"):
         if user.id not in ADMIN_IDS:
             await query.answer(
@@ -412,7 +435,37 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except ValueError:
             return
 
-        set_order_status(order_id, "not_completed")
+        order = mark_order_not_completed(order_id)
+
+        if not order:
+            await query.message.reply_text(
+                "Этот заказ уже обработан или не найден."
+            )
+            return
+
+        buyer_chat_id = order[0]
+
+        try:
+            await context.bot.send_message(
+                chat_id=buyer_chat_id,
+                text=(
+                    "❌ Ваш заказ не выполнен.\n\n"
+                    "Возможно, оплата не поступила или указанная "
+                    "сумма была переведена неправильно.\n\n"
+                    "Если вы уже оплатили заказ, пожалуйста, "
+                    "обратитесь в поддержку: @TYRE229.\n\n"
+                    "Спасибо за понимание! ❤️"
+                ),
+            )
+        except Exception:
+            logging.exception(
+                "Не удалось отправить сообщение покупателю о невыполненном заказе"
+            )
+            await query.message.reply_text(
+                "Заказ отмечен как невыполненный, "
+                "но уведомление покупателю отправить не удалось."
+            )
+            return
 
         try:
             await query.edit_message_reply_markup(reply_markup=None)
@@ -420,11 +473,12 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             pass
 
         await query.message.reply_text(
-            f"❌ Заказ №{order_id} отмечен как невыполненный."
+            f"❌ Заказ №{order_id} отмечен как невыполненный. "
+            "Покупатель уведомлён."
         )
         return
 
-    # Кнопка администратора: заказ выполнен.
+    # Администратор нажал «Заказ выполнен».
     if data.startswith("done_"):
         if user.id not in ADMIN_IDS:
             await query.answer(
@@ -638,7 +692,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )],
         ])
 
-        # Под реквизитами покупателя кнопок нет.
+        # Под реквизитами кнопок нет.
         await query.message.reply_text(
             f"✅ Заказ №{order_id} оформлен!\n\n"
             f"Товар: {product_name}\n"
@@ -720,7 +774,9 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         broadcast_text = (message.text or "").strip()
 
         if not broadcast_text:
-            await message.reply_text("Сообщение пустое. Напиши текст.")
+            await message.reply_text(
+                "Сообщение пустое. Напиши текст."
+            )
             return
 
         context.user_data.pop("broadcast_mode", None)
@@ -769,7 +825,9 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     failed += 1
                 except Exception:
                     failed += 1
-                    logging.exception("Ошибка повторной отправки рассылки")
+                    logging.exception(
+                        "Ошибка повторной отправки рассылки"
+                    )
 
             except Forbidden:
                 unsubscribe_user(user_id)
@@ -870,10 +928,7 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-async def error_handler(
-    update: object,
-    context: ContextTypes.DEFAULT_TYPE,
-):
+async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):
     logging.error(
         "Ошибка при обработке обновления",
         exc_info=context.error,
@@ -903,7 +958,6 @@ def main():
     app.add_handler(CommandHandler("broadcast", broadcast))
     app.add_handler(CommandHandler("cancelbroadcast", cancel_broadcast))
     app.add_handler(CommandHandler("stop", stop_broadcasts))
-
     app.add_handler(CallbackQueryHandler(buttons))
 
     app.add_handler(MessageHandler(
