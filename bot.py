@@ -446,7 +446,6 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"❌ Заказ №{order_id} отмечен как невыполненный."
         )
 
-        # Уведомляем покупателя.
         try:
             with db_connect() as conn:
                 buyer = conn.execute(
@@ -467,7 +466,9 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     ),
                 )
         except Exception:
-            logging.exception("Не удалось уведомить покупателя о невыполненном заказе")
+            logging.exception(
+                "Не удалось уведомить покупателя о невыполненном заказе"
+            )
 
         return
 
@@ -548,8 +549,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data["step"] = "custom_stars"
         await query.message.reply_text(
             "✍️ Введи количество звёзд (минимум 50).\n\n"
-            "⭐ Ориентировочно — 0.79 грн за звезду.\n"
-            "Например: 125 звёзд."
+            "⭐ Ориентировочно — 0.79 грн за звезду."
         )
 
     elif data == "gifts":
@@ -828,7 +828,7 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         if not raw_count.isdigit():
             await message.reply_text(
-                "❌ Введи количество звёзд целым числом, например 125."
+                "❌ Введи количество звёзд целым числом."
             )
             return
 
