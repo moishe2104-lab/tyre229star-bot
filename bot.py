@@ -25,6 +25,7 @@ TOKEN = os.getenv("BOT_TOKEN", "").strip()
 
 def load_admin_ids():
     raw_ids = os.getenv("ADMIN_IDS", "").strip()
+
     if raw_ids:
         try:
             ids = {
@@ -268,6 +269,7 @@ def main_menu():
         [InlineKeyboardButton("💬 Поддержка", url="https://t.me/TYRE229")],
         [InlineKeyboardButton("⭐ Отзывы", url="https://t.me/OTZYVYTYRE229")],
     ]
+
     return InlineKeyboardMarkup(keyboard)
 
 
@@ -276,7 +278,11 @@ def format_amount(amount_kop: int) -> str:
 
 
 def payment_text(amount_kop=None):
-    card = escape(MONOBANK_CARD) if MONOBANK_CARD else "РЕКВИЗИТЫ НЕ НАСТРОЕНЫ"
+    card = (
+        escape(MONOBANK_CARD)
+        if MONOBANK_CARD
+        else "РЕКВИЗИТЫ НЕ НАСТРОЕНЫ"
+    )
 
     lines = [
         "💳 <b>РЕКВИЗИТЫ ДЛЯ ОПЛАТЫ</b>",
@@ -291,6 +297,7 @@ def payment_text(amount_kop=None):
             "⚠️ Сначала оформи заказ — бот выдаст персональную сумму с копейками.",
             "Не переводи деньги по случайной сумме.",
         ])
+
     else:
         amount = format_amount(amount_kop)
 
@@ -300,7 +307,6 @@ def payment_text(amount_kop=None):
             "",
             "🚨 <b>ВАЖНО! ПЕРЕВОДИТЕ ТОЧНО УКАЗАННУЮ СУММУ, ВКЛЮЧАЯ КОПЕЙКИ!</b>",
             "⚠️ <b>НЕ ОКРУГЛЯЙТЕ СУММУ И НЕ МЕНЯЙТЕ КОПЕЙКИ!</b>",
-            f"Например, если указано <b>{amount} грн</b>, переведите ровно <b>{amount} грн</b>.",
             "",
             "❗ <b>ИНАЧЕ ВАШ ПЛАТЁЖ МОЖЕТ БЫТЬ НЕ ИДЕНТИФИЦИРОВАН, И ЗАКАЗ НЕ БУДЕТ ВЫПОЛНЕН!</b>",
             "",
@@ -439,6 +445,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     "Будем благодарны за вашу оценку! ❤️"
                 ),
             )
+
         except Exception:
             set_order_status(order_id, "pending")
             logging.exception("Не удалось уведомить покупателя")
@@ -576,9 +583,11 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 product_name=product_name,
                 product_details=product_details,
             )
+
         except RuntimeError as error:
             await query.message.reply_text(str(error))
             return
+
         except Exception:
             logging.exception("Не удалось сохранить заказ в PostgreSQL")
 
