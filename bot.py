@@ -1,3 +1,4 @@
+
 import os
 import re
 import asyncio
@@ -25,7 +26,6 @@ load_dotenv()
 
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
-
 MONOBANK_CARD = os.getenv("MONOBANK_CARD", "").strip()
 PRIVATBANK_CARD = os.getenv("PRIVATBANK_CARD", "").strip()
 
@@ -243,16 +243,9 @@ def create_order(
 
         row = conn.execute("""
             INSERT INTO orders (
-                user_id,
-                chat_id,
-                stars,
-                base_price,
-                amount_kop,
-                username,
-                status,
-                product_type,
-                product_name,
-                product_details
+                user_id, chat_id, stars, base_price,
+                amount_kop, username, status,
+                product_type, product_name, product_details
             )
             VALUES (
                 %s, %s, %s, %s, %s, %s,
@@ -293,40 +286,29 @@ def set_order_status(order_id, status):
         """, (status, order_id))
 
 
+def cancel_order_db(order_id):
+    with db_connect() as conn:
+        return conn.execute("""
+            UPDATE orders
+            SET status = 'cancelled'
+            WHERE id = %s
+              AND status IN ('pending', 'processing')
+            RETURNING chat_id
+        """, (order_id,)).fetchone()
+
+
 # ================== КЛАВИАТУРЫ ==================
 
 def main_menu():
     keyboard = [
-        [InlineKeyboardButton(
-            "⭐ Купить звёзды",
-            callback_data="buy",
-        )],
-        [InlineKeyboardButton(
-            "🎁 Купить подарки",
-            callback_data="gifts",
-        )],
-        [InlineKeyboardButton(
-            "💎 Купить Telegram Premium",
-            callback_data="premium",
-        )],
-        [InlineKeyboardButton(
-            "💰 Прайс",
-            callback_data="price",
-        )],
-        [InlineKeyboardButton(
-            "💳 Реквизиты банков",
-            callback_data="payment",
-        )],
-        [InlineKeyboardButton(
-            "💬 Поддержка",
-            url="https://t.me/TYRE229",
-        )],
-        [InlineKeyboardButton(
-            "⭐ Отзывы",
-            url="https://t.me/OTZYVYTYRE229",
-        )],
+        [InlineKeyboardButton("⭐ Купить звёзды", callback_data="buy")],
+        [InlineKeyboardButton("🎁 Купить подарки", callback_data="gifts")],
+        [InlineKeyboardButton("💎 Купить Telegram Premium", callback_data="premium")],
+        [InlineKeyboardButton("💰 Прайс", callback_data="price")],
+        [InlineKeyboardButton("💳 Реквизиты банков", callback_data="payment")],
+        [InlineKeyboardButton("💬 Поддержка", url="https://t.me/TYRE229")],
+        [InlineKeyboardButton("⭐ Отзывы", url="https://t.me/OTZYVYTYRE229")],
     ]
-
     return InlineKeyboardMarkup(keyboard)
 
 
@@ -351,10 +333,7 @@ def stars_keyboard():
     ])
 
     keyboard.append([
-        InlineKeyboardButton(
-            "⬅️ Назад",
-            callback_data="back",
-        )
+        InlineKeyboardButton("⬅️ Назад", callback_data="back")
     ])
 
     return InlineKeyboardMarkup(keyboard)
@@ -372,10 +351,7 @@ def gifts_keyboard():
         ])
 
     keyboard.append([
-        InlineKeyboardButton(
-            "⬅️ Назад",
-            callback_data="back",
-        )
+        InlineKeyboardButton("⬅️ Назад", callback_data="back")
     ])
 
     return InlineKeyboardMarkup(keyboard)
@@ -385,24 +361,20 @@ def premium_keyboard():
     keyboard = []
 
     for months, price in PREMIUM.items():
+        if months == 12:
+            label = f"💎 1 год — {price} грн"
+        else:
+            label = f"💎 {months} месяцев — {price} грн"
+
         keyboard.append([
             InlineKeyboardButton(
-                f"💎 {months} месяца — {price} грн"
-                if months == 3
-                else (
-                    f"💎 {months} месяцев — {price} грн"
-                    if months == 6
-                    else f"💎 1 год — {price} грн"
-                ),
+                label,
                 callback_data=f"premium_{months}",
             )
         ])
 
     keyboard.append([
-        InlineKeyboardButton(
-            "⬅️ Назад",
-            callback_data="back",
-        )
+        InlineKeyboardButton("⬅️ Назад", callback_data="back")
     ])
 
     return InlineKeyboardMarkup(keyboard)
@@ -485,10 +457,7 @@ async def get_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-async def stop_broadcasts(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-):
+async def stop_broadcasts(update: Update, context: ContextTypes.DEFAULT_TYPE):
     unsubscribe_user(update.effective_user.id)
 
     await update.message.reply_text(
@@ -511,10 +480,7 @@ async def broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-async def cancel_broadcast(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-):
+async def cancel_broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.pop("broadcast_mode", None)
     await update.message.reply_text("Рассылка отменена.")
 
@@ -526,7 +492,34 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
     data = query.data or ""
     user = update.effective_user
 
-    # Администратор: заказ не выполнен
+    # ---------- ОТМЕНА ЗАКАЗА АДМИНИСТРАТОРОМ ----------
+
+    if data.startswith("cancelorder_"):
+        if user.id not in ADMIN_IDS:
+            await query.answer(
+                "Только администратор может отменить заказ.",
+                show_alert=True,
+            )
+            return
+
+        try:
+            order_id = int(data.split("_", 1)[1])
+        except ValueError:
+            await query.answer("Неверный номер заказа.")
+            return
+
+        await query.answer()
+
+        context.user_data["admin_cancel_order_id"] = order_id
+
+        await query.message.reply_text(
+            f"🚫 Отмена заказа №{order_id}\n\n"
+            "Напиши причину отмены заказа одним сообщением."
+        )
+        return
+
+    # ---------- ЗАКАЗ НЕ ВЫПОЛНЕН ----------
+
     if data.startswith("notdone_"):
         if user.id not in ADMIN_IDS:
             await query.answer(
@@ -554,7 +547,8 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    # Администратор: заказ выполнен
+    # ---------- ЗАКАЗ ВЫПОЛНЕН ----------
+
     if data.startswith("done_"):
         if user.id not in ADMIN_IDS:
             await query.answer(
@@ -574,7 +568,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         if not order:
             await query.message.reply_text(
-                "Этот заказ уже выполнен или не найден."
+                "Этот заказ уже обработан или не найден."
             )
             return
 
@@ -614,6 +608,8 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    # ---------- ОСТАЛЬНЫЕ КНОПКИ ----------
+
     await query.answer()
 
     if data == "back":
@@ -625,10 +621,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
     elif data == "price":
-        lines = [
-            "⭐ ПРАЙС TYRE229 STARS",
-            "",
-        ]
+        lines = ["⭐ ПРАЙС TYRE229 STARS", ""]
 
         for stars, price in PRICES.items():
             lines.append(f"{stars} ⭐ — {price} грн")
@@ -636,6 +629,17 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         lines.extend([
             "",
             "✍️ Своё количество — 0,80 грн за звезду.",
+            "",
+            "🎁 ПОДАРКИ:",
+            "🎁 Мишка — 13 ⭐ / 12 грн",
+            "🌹 Роза — 21 ⭐ / 21 грн",
+            "🚀 Ракета — 43 ⭐ / 39 грн",
+            "🎄 Рождественский мишка — 43 ⭐ / 40 грн",
+            "",
+            "💎 TELEGRAM PREMIUM:",
+            "3 месяца — 540 грн",
+            "6 месяцев — 720 грн",
+            "1 год — 1300 грн",
         ])
 
         await query.message.reply_text("\n".join(lines))
@@ -685,7 +689,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if months == 12:
             product_name = "Telegram Premium — 1 год"
         else:
-            product_name = f"Telegram Premium — {months} месяца"
+            product_name = f"Telegram Premium — {months} месяцев"
 
         context.user_data.clear()
         context.user_data.update({
@@ -834,9 +838,14 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     callback_data=f"notdone_{order_id}",
                 )
             ],
+            [
+                InlineKeyboardButton(
+                    "🚫 Заказ отменён",
+                    callback_data=f"cancelorder_{order_id}",
+                )
+            ],
         ])
 
-        # Под сообщением с реквизитами кнопок нет.
         await query.message.reply_text(
             f"✅ Заказ №{order_id} оформлен!\n\n"
             f"Товар: {product_name}\n"
@@ -873,7 +882,73 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.message
     user = update.effective_user
 
-    # Рассылка администратора
+    # ---------- ПРИЧИНА ОТМЕНЫ ЗАКАЗА ----------
+
+    if "admin_cancel_order_id" in context.user_data:
+        if user.id not in ADMIN_IDS:
+            return
+
+        reason = (message.text or "").strip()
+
+        if not reason:
+            await message.reply_text(
+                "Напиши причину отмены текстом."
+            )
+            return
+
+        order_id = context.user_data.pop(
+            "admin_cancel_order_id"
+        )
+
+        try:
+            result = cancel_order_db(order_id)
+        except Exception:
+            logging.exception("Ошибка отмены заказа")
+
+            await message.reply_text(
+                "Не удалось отменить заказ из-за ошибки базы данных."
+            )
+            return
+
+        if not result:
+            await message.reply_text(
+                "⚠️ Заказ уже обработан, отменён или не найден."
+            )
+            return
+
+        buyer_chat_id = result[0]
+
+        try:
+            await context.bot.send_message(
+                chat_id=buyer_chat_id,
+                text=(
+                    "🚫 <b>ВАШ ЗАКАЗ ОТМЕНЁН</b>\n\n"
+                    f"Причина: {escape(reason)}\n\n"
+                    "Если вы уже оплатили заказ, "
+                    "обратитесь в поддержку: @TYRE229."
+                ),
+                parse_mode="HTML",
+            )
+
+            await message.reply_text(
+                f"✅ Заказ №{order_id} отменён. "
+                "Покупатель уведомлён."
+            )
+
+        except Exception:
+            logging.exception(
+                "Не удалось уведомить покупателя об отмене"
+            )
+
+            await message.reply_text(
+                f"Заказ №{order_id} отменён, "
+                "но уведомление покупателю отправить не удалось."
+            )
+
+        return
+
+    # ---------- РАССЫЛКА ----------
+
     if context.user_data.get("broadcast_mode"):
         if user.id not in ADMIN_IDS:
             return
@@ -953,7 +1028,8 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    # Собственное количество звёзд
+    # ---------- СОБСТВЕННОЕ КОЛИЧЕСТВО ЗВЁЗД ----------
+
     if context.user_data.get("step") == "custom_stars":
         raw_count = (message.text or "").strip().replace(" ", "")
 
@@ -999,7 +1075,8 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    # Получение username
+    # ---------- ПОЛУЧЕНИЕ USERNAME ----------
+
     if context.user_data.get("step") != "username":
         return
 
@@ -1044,9 +1121,12 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-# ================== ОТМЕНА ЗАКАЗА ==================
+# ================== ОТМЕНА ОФОРМЛЕНИЯ ==================
 
-async def cancel_order(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def cancel_order(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
     query = update.callback_query
     await query.answer()
 
@@ -1058,7 +1138,7 @@ async def cancel_order(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-# ================== ОШИБКИ ==================
+# ================== ОБРАБОТЧИК ОШИБОК ==================
 
 async def error_handler(
     update: object,
@@ -1112,9 +1192,7 @@ def main():
 
     app.add_error_handler(error_handler)
 
-    logging.info(
-        "TYRE229 STARS запускается через Telegram Polling"
-    )
+    logging.info("TYRE229 STARS запускается через Telegram Polling")
 
     app.run_polling(
         allowed_updates=Update.ALL_TYPES,
