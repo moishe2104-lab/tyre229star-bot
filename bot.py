@@ -1,4 +1,3 @@
-```python
 import os
 import re
 import asyncio
@@ -511,8 +510,8 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.answer()
 
         context.user_data["admin_cancel_order_id"] = order_id
-        context.user_data["admin_cancel_message_chat_id"] = query.message.chat_id
-        context.user_data["admin_cancel_message_id"] = query.message.message_id
+        context.user_data["admin_order_message_id"] = query.message.message_id
+        context.user_data["admin_order_chat_id"] = query.message.chat_id
 
         await query.message.reply_text(
             f"🚫 Отмена заказа №{order_id}\n\n"
@@ -898,8 +897,12 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return
 
-        order_id = context.user_data.pop(
-            "admin_cancel_order_id"
+        order_id = context.user_data.pop("admin_cancel_order_id")
+        admin_order_message_id = context.user_data.pop(
+            "admin_order_message_id", None
+        )
+        admin_order_chat_id = context.user_data.pop(
+            "admin_order_chat_id", None
         )
 
         try:
@@ -920,24 +923,16 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         buyer_chat_id = result[0]
 
-        admin_message_chat_id = context.user_data.pop(
-            "admin_cancel_message_chat_id", None
-        )
-        admin_message_id = context.user_data.pop(
-            "admin_cancel_message_id", None
-        )
-
-        # Убираем кнопки и обновляем исходное сообщение заказа у администратора.
-        if admin_message_chat_id is not None and admin_message_id is not None:
+        # Удаляем кнопки и показываем причину в исходном сообщении заказа.
+        if admin_order_message_id and admin_order_chat_id:
             try:
                 await context.bot.edit_message_text(
-                    chat_id=admin_message_chat_id,
-                    message_id=admin_message_id,
+                    chat_id=admin_order_chat_id,
+                    message_id=admin_order_message_id,
                     text=(
-                        "🚫 <b>ЗАКАЗ ОТМЕЧЕН КАК ОТМЕНЁН</b>\n\n"
-                        f"Причина: {escape(reason)}"
+                        "🚫 ЗАКАЗ ОТМЕЧЕН КАК ОТМЕНЁН\n\n"
+                        f"Причина: {reason}"
                     ),
-                    parse_mode="HTML",
                     reply_markup=None,
                 )
             except Exception:
