@@ -1,4 +1,4 @@
-
+```python
 import os
 import re
 import asyncio
@@ -511,6 +511,8 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.answer()
 
         context.user_data["admin_cancel_order_id"] = order_id
+        context.user_data["admin_cancel_message_chat_id"] = query.message.chat_id
+        context.user_data["admin_cancel_message_id"] = query.message.message_id
 
         await query.message.reply_text(
             f"🚫 Отмена заказа №{order_id}\n\n"
@@ -917,6 +919,31 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
         buyer_chat_id = result[0]
+
+        admin_message_chat_id = context.user_data.pop(
+            "admin_cancel_message_chat_id", None
+        )
+        admin_message_id = context.user_data.pop(
+            "admin_cancel_message_id", None
+        )
+
+        # Убираем кнопки и обновляем исходное сообщение заказа у администратора.
+        if admin_message_chat_id is not None and admin_message_id is not None:
+            try:
+                await context.bot.edit_message_text(
+                    chat_id=admin_message_chat_id,
+                    message_id=admin_message_id,
+                    text=(
+                        "🚫 <b>ЗАКАЗ ОТМЕЧЕН КАК ОТМЕНЁН</b>\n\n"
+                        f"Причина: {escape(reason)}"
+                    ),
+                    parse_mode="HTML",
+                    reply_markup=None,
+                )
+            except Exception:
+                logging.exception(
+                    "Не удалось обновить сообщение заказа у администратора"
+                )
 
         try:
             await context.bot.send_message(
