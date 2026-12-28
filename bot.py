@@ -377,6 +377,65 @@ def premium_keyboard():
     ])
 
     return InlineKeyboardMarkup(keyboard)
+                    f"{number} ⭐ — {PRICES[number]} грн",
+                callback_data=f"stars_{number}",
+            )
+            for number in values[i:i + 2]
+        ])
+
+    keyboard.append([
+        InlineKeyboardButton(
+            "✍️ Указать своё количество",
+            callback_data="custom_stars",
+        )
+    ])
+
+    keyboard.append([
+        InlineKeyboardButton("⬅️ Назад", callback_data="back")
+    ])
+
+    return InlineKeyboardMarkup(keyboard)
+
+
+def gifts_keyboard():
+    keyboard = []
+
+    for index, (name, stars, price) in enumerate(GIFTS):
+        keyboard.append([
+            InlineKeyboardButton(
+                f"{name} — {stars} ⭐ — {price} грн",
+                callback_data=f"gift_{index}",
+            )
+        ])
+
+    keyboard.append([
+        InlineKeyboardButton("⬅️ Назад", callback_data="back")
+    ])
+
+    return InlineKeyboardMarkup(keyboard)
+
+
+def premium_keyboard():
+    keyboard = []
+
+    for months, price in PREMIUM.items():
+        if months == 12:
+            label = f"💎 1 год — {price} грн"
+        else:
+            label = f"💎 {months} месяцев — {price} грн"
+
+        keyboard.append([
+            InlineKeyboardButton(
+                label,
+                callback_data=f"premium_{months}",
+            )
+        ])
+
+    keyboard.append([
+        InlineKeyboardButton("⬅️ Назад", callback_data="back")
+    ])
+
+    return InlineKeyboardMarkup(keyboard)
 
 
 # ================== ОПЛАТА ==================
@@ -626,28 +685,33 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
     elif data == "price":
-        lines = ["⭐ ПРАЙС TYRE229 STARS", ""]
+        lines = [
+            "⭐ <b>ПРАЙС TYRE229 STARS</b>",
+            "",
+            "⭐ <b>ЗВЁЗДЫ:</b>",
+        ]
 
         for stars, price in PRICES.items():
             lines.append(f"{stars} ⭐ — {price} грн")
 
         lines.extend([
             "",
-            "✍️ Своё количество — 0,80 грн за звезду.",
-            "",
-            "🎁 ПОДАРКИ:",
+                "🎁 <b>ПОДАРКИ:</b>",
             "🎁 Мишка — 13 ⭐ / 12 грн",
             "🌹 Роза — 21 ⭐ / 21 грн",
             "🚀 Ракета — 43 ⭐ / 39 грн",
             "🎄 Рождественский мишка — 43 ⭐ / 40 грн",
             "",
-            "💎 TELEGRAM PREMIUM:",
+            "💎 <b>TELEGRAM PREMIUM:</b>",
             "3 месяца — 540 грн",
             "6 месяцев — 720 грн",
             "1 год — 1300 грн",
         ])
 
-        await query.message.reply_text("\n".join(lines))
+        await query.message.reply_text(
+            "\n".join(lines),
+            parse_mode="HTML",
+        )
 
     elif data == "buy":
         await query.message.reply_text(
@@ -661,8 +725,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         await query.message.reply_text(
             "✍️ Введи количество звёзд (минимум 50).\n"
-            "Цена — 0,80 грн за звезду.\n"
-            "Например: 125 звёзд = 100 грн."
+            "Цена — 0,80 грн за звезду."
         )
 
     elif data == "gifts":
@@ -971,8 +1034,7 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "но уведомление покупателю отправить не удалось."
             )
 
-        return
-
+        return        
     # ---------- РАССЫЛКА ----------
 
     if context.user_data.get("broadcast_mode"):
@@ -1061,7 +1123,7 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         if not raw_count.isdigit():
             await message.reply_text(
-                "❌ Введи количество звёзд целым числом, например 125."
+                "❌ Введи количество звёзд целым числом."
             )
             return
 
