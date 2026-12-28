@@ -304,7 +304,6 @@ def main_menu():
         [InlineKeyboardButton("🎁 Купить подарки", callback_data="gifts")],
         [InlineKeyboardButton("💎 Купить Telegram Premium", callback_data="premium")],
         [InlineKeyboardButton("💰 Прайс", callback_data="price")],
-        [InlineKeyboardButton("ℹ️ Что умеет этот бот", callback_data="about")],
         [InlineKeyboardButton("💳 Реквизиты банков", callback_data="payment")],
         [InlineKeyboardButton("💬 Поддержка", url="https://t.me/TYRE229")],
         [InlineKeyboardButton("⭐ Отзывы", url="https://t.me/OTZYVYTYRE229")],
@@ -386,7 +385,7 @@ def format_amount(amount_kop):
     return f"{amount_kop // 100}.{amount_kop % 100:02d}"
 
 
-def payment_text(amount_kop=None):
+def payment_text(amount_kop=None, product_type="stars"):
     mono = (
         escape(MONOBANK_CARD)
         if MONOBANK_CARD
@@ -416,17 +415,20 @@ def payment_text(amount_kop=None):
         ])
     else:
         amount = format_amount(amount_kop)
+        delivery_text = (
+            "⭐ После оплаты звёздочки поступят в течение 5 минут."
+            if product_type == "stars"
+            else "⭐ После оплаты ожидайте выполнения заказа в течение 5 минут."
+        )
 
         lines.extend([
             "",
             f"💰 <b>К ОПЛАТЕ: {amount} грн</b>",
             "",
-            "🚨 <b>ВАЖНО! ПЕРЕВОДИТЕ ТОЧНО УКАЗАННУЮ СУММУ, ВКЛЮЧАЯ КОПЕЙКИ!</b>",
-            "⚠️ <b>НЕ ОКРУГЛЯЙТЕ СУММУ И НЕ МЕНЯЙТЕ КОПЕЙКИ!</b>",
+            "🚨 <b>ВАЖНО! Переводите ровно указанную сумму, включая копейки. Иначе платёж может не идентифицироваться, и заказ не будет выполнен.</b>",
             "",
-            "❗ <b>ИНАЧЕ ВАШ ПЛАТЁЖ МОЖЕТ БЫТЬ НЕ ИДЕНТИФИЦИРОВАН, И ЗАКАЗ НЕ БУДЕТ ВЫПОЛНЕН!</b>",
-            "",
-            "После оплаты дождитесь подтверждения администратора.",
+            "⏳ Реквизиты действуют 15 минут.",
+            delivery_text,
         ])
 
     return "\n".join(lines)
@@ -646,20 +648,6 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         await query.message.reply_text("\n".join(lines))
 
-    elif data == "about":
-        await query.message.reply_text(
-            "ℹ️ <b>ЧТО УМЕЕТ ЭТОТ БОТ?</b>\n\n"
-            "⭐ Покупка Telegram Stars\n"
-            "🎁 Покупка Telegram-подарков\n"
-            "💎 Покупка Telegram Premium на 3, 6 и 12 месяцев\n"
-            "💰 Просмотр актуального прайса\n"
-            "🏦 Просмотр реквизитов для оплаты\n"
-            "📩 Уведомления о статусе заказа\n"
-            "🆘 Связь с поддержкой @TYRE229\n"
-            "⭐ Просмотр отзывов покупателей",
-            parse_mode="HTML",
-        )
-
     elif data == "buy":
         await query.message.reply_text(
             "⭐ Выбери количество звёзд:",
@@ -866,7 +854,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"✅ Заказ №{order_id} оформлен!\n\n"
             f"Товар: {product_name}\n"
             f"Получатель: {username}\n\n"
-            + payment_text(amount_kop),
+            + payment_text(amount_kop, product_type),
             parse_mode="HTML",
         )
 
@@ -938,6 +926,7 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         buyer_chat_id = result[0]
 
+        # Удаляем кнопки и показываем причину в исходном сообщении заказа.
         if admin_order_message_id and admin_order_chat_id:
             try:
                 await context.bot.edit_message_text(
