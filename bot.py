@@ -441,7 +441,7 @@ def working_status():
         return "⏸ Продажи временно приостановлены администратором"
 
     if is_within_schedule():
-        return "🟢 Сейчас работаем по графику"
+        return "🟢 Магазин открыт"
 
     if manual_open_active():
         return "🟢 Магазин открыт администратором вручную"
