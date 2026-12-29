@@ -128,6 +128,18 @@ def init_db():
         """)
 
         conn.execute("""
+            CREATE TABLE IF NOT EXISTS account_products (
+                id BIGSERIAL PRIMARY KEY,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                price INTEGER NOT NULL CHECK (price > 0),
+                stock INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0),
+                active BOOLEAN NOT NULL DEFAULT TRUE,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+
+        conn.execute("""
             CREATE TABLE IF NOT EXISTS orders (
                 id BIGSERIAL PRIMARY KEY,
                 user_id BIGINT NOT NULL,
@@ -190,6 +202,11 @@ def init_db():
         """)
 
         conn.execute("""
+            ALTER TABLE orders
+            ADD COLUMN IF NOT EXISTS account_product_id BIGINT
+        """)
+
+        conn.execute("""
             UPDATE orders
             SET status = 'pending'
             WHERE status = 'processing'
@@ -236,12 +253,14 @@ def sales_paused():
             FROM bot_settings
             WHERE setting_key = 'sales_paused'
         """).fetchone()
+
     return bool(row and row[0].lower() == 'true')
 
 
 def set_sales_paused(paused: bool):
     """Сохраняет состояние ручной паузы; оно переживает перезапуск."""
     value = 'true' if paused else 'false'
+
     with db_connect() as conn:
         conn.execute("""
             INSERT INTO bot_settings (setting_key, setting_value)
@@ -257,12 +276,14 @@ def get_setting(setting_key: str, default: str = '') -> str:
             "SELECT setting_value FROM bot_settings WHERE setting_key = %s",
             (setting_key,),
         ).fetchone()
+
     return str(row[0]) if row else default
 
 
 def set_manual_open_until(until: datetime | None):
     """Устанавливает ручное открытие до ближайшего штатного открытия."""
     value = until.isoformat() if until else ''
+
     with db_connect() as conn:
         conn.execute("""
             INSERT INTO bot_settings (setting_key, setting_value)
@@ -274,13 +295,18 @@ def set_manual_open_until(until: datetime | None):
 
 def manual_open_active() -> bool:
     raw_value = get_setting('manual_open_until', '')
+
     if not raw_value:
         return False
+
     try:
         until = datetime.fromisoformat(raw_value)
+
         if until.tzinfo is None:
             until = until.replace(tzinfo=ZoneInfo('Europe/Kyiv'))
+
         return datetime.now(ZoneInfo('Europe/Kyiv')) < until
+
     except (TypeError, ValueError):
         logging.exception('Некорректное значение manual_open_until')
         return False
@@ -289,15 +315,24 @@ def manual_open_active() -> bool:
 def is_within_schedule(now: datetime | None = None) -> bool:
     now = now or datetime.now(ZoneInfo('Europe/Kyiv'))
     current_time = now.timetz().replace(tzinfo=None)
+
     return time(9, 30) <= current_time < time(23, 30)
 
 
 def next_opening_datetime() -> datetime:
     """Ближайшее открытие по графику 09:30 Europe/Kyiv."""
     now = datetime.now(ZoneInfo('Europe/Kyiv'))
-    opening = now.replace(hour=9, minute=30, second=0, microsecond=0)
+
+    opening = now.replace(
+        hour=9,
+        minute=30,
+        second=0,
+        microsecond=0,
+    )
+
     if now >= opening:
         opening += timedelta(days=1)
+
     return opening
 
 
@@ -310,6 +345,7 @@ def open_manually_until_morning():
 def store_is_open() -> bool:
     if sales_paused():
         return False
+
     return is_within_schedule() or manual_open_active()
 
 
@@ -326,6 +362,7 @@ def create_order(
     product_type,
     product_name,
     product_details,
+    account_product_id=None,
 ):
     with db_connect() as conn:
         conn.execute(
@@ -341,6 +378,7 @@ def create_order(
         """, (price,)).fetchall()
 
         used_kopecks = {int(row[0]) for row in rows}
+
         available = [
             number
             for number in range(1, 100)
@@ -356,13 +394,21 @@ def create_order(
 
         row = conn.execute("""
             INSERT INTO orders (
-                user_id, chat_id, stars, base_price,
-                amount_kop, username, status,
-                product_type, product_name, product_details
+                user_id,
+                chat_id,
+                stars,
+                base_price,
+                amount_kop,
+                username,
+                status,
+                product_type,
+                product_name,
+                product_details,
+                account_product_id
             )
             VALUES (
                 %s, %s, %s, %s, %s, %s,
-                'pending', %s, %s, %s
+                'pending', %s, %s, %s, %s
             )
             RETURNING id
         """, (
@@ -375,6 +421,7 @@ def create_order(
             product_type,
             product_name,
             product_details,
+            account_product_id,
         )).fetchone()
 
         return int(row[0]), amount_kop
@@ -410,6 +457,118 @@ def cancel_order_db(order_id):
         """, (order_id,)).fetchone()
 
 
+# ================== КАТАЛОГ АККАУНТОВ ==================
+
+def get_account_products(available_only=True):
+    with db_connect() as conn:
+        if available_only:
+            return conn.execute("""
+                SELECT id, title, description, price, stock
+                FROM account_products
+                WHERE active = TRUE AND stock > 0
+                ORDER BY id DESC
+            """).fetchall()
+
+        return conn.execute("""
+            SELECT id, title, description, price, stock, active
+            FROM account_products
+            ORDER BY id DESC
+        """).fetchall()
+
+
+def get_account_product(product_id):
+    with db_connect() as conn:
+        return conn.execute("""
+            SELECT id, title, description, price, stock, active
+            FROM account_products
+            WHERE id = %s
+        """, (product_id,)).fetchone()
+
+
+def add_account_product(title, description, price, stock):
+    with db_connect() as conn:
+        row = conn.execute("""
+            INSERT INTO account_products (title, description, price, stock)
+            VALUES (%s, %s, %s, %s)
+            RETURNING id
+        """, (title, description, price, stock)).fetchone()
+
+        return int(row[0])
+
+
+def update_account_stock(product_id, stock):
+    with db_connect() as conn:
+        return conn.execute("""
+            UPDATE account_products
+            SET stock = %s
+            WHERE id = %s
+            RETURNING id
+        """, (stock, product_id)).fetchone()
+
+
+def set_account_product_active(product_id, active):
+    with db_connect() as conn:
+        return conn.execute("""
+            UPDATE account_products
+            SET active = %s
+            WHERE id = %s
+            RETURNING id
+        """, (active, product_id)).fetchone()
+
+
+def confirm_account_payment(order_id):
+    """Подтверждает оплату и атомарно уменьшает остаток каталога."""
+    with db_connect() as conn:
+        order = conn.execute("""
+            SELECT chat_id, account_product_id, product_name
+            FROM orders
+            WHERE id = %s AND product_type = 'account' AND status = 'pending'
+            FOR UPDATE
+        """, (order_id,)).fetchone()
+
+        if not order:
+            return None, 'not_pending'
+
+        buyer_chat_id, product_id, product_name = order
+
+        if product_id is None:
+            return None, 'missing_product'
+
+        updated = conn.execute("""
+            UPDATE account_products
+            SET stock = stock - 1
+            WHERE id = %s AND active = TRUE AND stock > 0
+            RETURNING stock
+        """, (product_id,)).fetchone()
+
+        if not updated:
+            return None, 'out_of_stock'
+
+        conn.execute("""
+            UPDATE orders
+            SET status = 'paid'
+            WHERE id = %s
+        """, (order_id,))
+
+        return {
+            'chat_id': buyer_chat_id,
+            'product_name': product_name,
+            'stock_left': int(updated[0]),
+        }, 'ok'
+
+
+def complete_account_order(order_id):
+    with db_connect() as conn:
+        return conn.execute("""
+            UPDATE orders
+            SET status = 'completed'
+            WHERE id = %s
+              AND product_type = 'account'
+              AND status = 'paid'
+            RETURNING chat_id, product_name
+        """, (order_id,)).fetchone()
+
+
 # ================== КЛАВИАТУРЫ ==================
 
 def working_status():
@@ -430,7 +589,8 @@ def main_menu(is_admin=False):
     keyboard = [
         [InlineKeyboardButton("⭐ Купить звёзды", callback_data="buy")],
         [InlineKeyboardButton("🎁 Купить подарки", callback_data="gifts")],
-        [InlineKeyboardButton("💸 Купить Telegram Premium", callback_data="premium")],
+        [InlineKeyboardButton("🎁 Купить Telegram Premium", callback_data="premium")],
+        [InlineKeyboardButton("👤 Telegram-аккаунты", callback_data="accounts")],
         [InlineKeyboardButton("💰 Прайс", callback_data="price")],
         [InlineKeyboardButton("💳 Реквизиты банков", callback_data="payment")],
         [InlineKeyboardButton("💬 Поддержка", url="https://t.me/TYRE229")],
@@ -453,7 +613,6 @@ def main_menu(is_admin=False):
                 )
             ])
 
-        # Дополнительное ручное открытие показывается только вне графика.
         if not is_within_schedule():
             if manual_open_active():
                 keyboard.append([
@@ -469,6 +628,21 @@ def main_menu(is_admin=False):
                         callback_data="open_manual",
                     )
                 ])
+
+        keyboard.extend([
+            [
+                InlineKeyboardButton(
+                    "➕ Добавить аккаунт",
+                    callback_data="account_admin_add",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    "📋 Управление аккаунтами",
+                    callback_data="account_admin_list",
+                )
+            ],
+        ])
 
     return InlineKeyboardMarkup(keyboard)
 
@@ -516,6 +690,60 @@ def gifts_keyboard():
     ])
 
     return InlineKeyboardMarkup(keyboard)
+
+
+def account_products_keyboard(products):
+    keyboard = []
+
+    for product_id, title, description, price, stock in products:
+        short_title = title[:35]
+
+        keyboard.append([
+            InlineKeyboardButton(
+                f"{short_title} — {price} грн (в наличии: {stock})",
+                callback_data=f"account_view_{product_id}",
+            )
+        ])
+
+    keyboard.append([
+        InlineKeyboardButton("⬅️ Назад", callback_data="back")
+    ])
+
+    return InlineKeyboardMarkup(keyboard)
+
+
+def account_detail_keyboard(product_id):
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                "🛒 Оформить заявку",
+                callback_data=f"account_buy_{product_id}",
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "⬅️ К каталогу",
+                callback_data="accounts",
+            )
+        ],
+    ])
+
+
+def account_confirm_keyboard(product_id):
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                "✅ Подтвердить заказ",
+                callback_data=f"account_confirm_{product_id}",
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "❌ Отмена",
+                callback_data="accounts",
+            )
+        ],
+    ])
 
 
 def premium_keyboard():
@@ -580,6 +808,7 @@ def payment_text(
             "",
             "⚠️ Сначала оформи заказ — бот выдаст персональную сумму с копейками.",
         ])
+
     else:
         amount = format_amount(amount_kop)
 
@@ -713,12 +942,355 @@ async def is_channel_subscribed(bot, user_id: int) -> bool:
     return False
 
 
+# ================== КОМАНДЫ УПРАВЛЕНИЯ КАТАЛОГОМ ==================
+
+async def add_account_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    if update.effective_user.id not in ADMIN_IDS:
+        await update.message.reply_text(
+            "⛔ Команда доступна только администратору."
+        )
+        return
+
+    context.user_data["account_add_step"] = "title"
+    context.user_data.pop("account_add_data", None)
+
+    await update.message.reply_text(
+        "Введи название позиции каталога (до 100 символов)."
+    )
+
+
+async def list_accounts_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    if update.effective_user.id not in ADMIN_IDS:
+        await update.message.reply_text(
+            "⛔ Команда доступна только администратору."
+        )
+        return
+
+    rows = get_account_products(available_only=False)
+
+    if not rows:
+        await update.message.reply_text(
+            "Каталог пока пуст. Добавить позицию: /addaccount"
+        )
+        return
+
+    lines = ["📋 <b>КАТАЛОГ АККАУНТОВ</b>", ""]
+
+    for product_id, title, description, price, stock, active in rows:
+        state = "🟢 активен" if active else "⚪ скрыт"
+
+        lines.append(
+            f"<b>#{product_id} — {escape(title)}</b>\n"
+            f"Цена: {price} грн | Остаток: {stock} | {state}\n"
+            f"{escape(description[:250])}\n"
+        )
+
+    lines.extend([
+        "Управление остатком: <code>/accountstock ID КОЛИЧЕСТВО</code>",
+        "Скрыть: <code>/hideaccount ID</code>",
+        "Показать: <code>/showaccount ID</code>",
+        "Добавить: <code>/addaccount</code>",
+    ])
+
+    await update.message.reply_text(
+        "\n".join(lines),
+        parse_mode="HTML",
+    )
+
+
+async def account_stock_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    if update.effective_user.id not in ADMIN_IDS:
+        await update.message.reply_text(
+            "⛔ Команда доступна только администратору."
+        )
+        return
+
+    if len(context.args) != 2 or not all(x.isdigit() for x in context.args):
+        await update.message.reply_text(
+            "Формат: /accountstock ID КОЛИЧЕСТВО"
+        )
+        return
+
+    product_id, stock = map(int, context.args)
+
+    if stock > 100000:
+        await update.message.reply_text(
+            "Максимальный остаток — 100000."
+        )
+        return
+
+    row = update_account_stock(product_id, stock)
+
+    await update.message.reply_text(
+        "✅ Остаток обновлён." if row else "Позиция не найдена."
+    )
+
+
+async def hide_account_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    if update.effective_user.id not in ADMIN_IDS:
+        await update.message.reply_text(
+            "⛔ Команда доступна только администратору."
+        )
+        return
+
+    if len(context.args) != 1 or not context.args[0].isdigit():
+        await update.message.reply_text(
+            "Формат: /hideaccount ID"
+        )
+        return
+
+    row = set_account_product_active(int(context.args[0]), False)
+
+    await update.message.reply_text(
+        "✅ Позиция скрыта." if row else "Позиция не найдена."
+    )
+
+
+async def show_account_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    if update.effective_user.id not in ADMIN_IDS:
+        await update.message.reply_text(
+            "⛔ Команда доступна только администратору."
+        )
+        return
+
+    if len(context.args) != 1 or not context.args[0].isdigit():
+        await update.message.reply_text(
+            "Формат: /showaccount ID"
+        )
+        return
+
+    row = set_account_product_active(int(context.args[0]), True)
+
+    await update.message.reply_text(
+        "✅ Позиция включена." if row else "Позиция не найдена."
+    )
+
+
+async def cancel_add_account_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    if update.effective_user.id not in ADMIN_IDS:
+        return
+
+    context.user_data.pop("account_add_step", None)
+    context.user_data.pop("account_add_data", None)
+
+    await update.message.reply_text("Добавление позиции отменено.")
+
+
 # ================== ОБРАБОТКА КНОПОК ==================
 
 async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     data = query.data or ""
     user = update.effective_user
+
+    # ---------- АДМИНСКИЙ КАТАЛОГ АККАУНТОВ ----------
+
+    if data in {"account_admin_add", "account_admin_list"}:
+        if user.id not in ADMIN_IDS:
+            await query.answer(
+                "Доступно только администратору.",
+                show_alert=True,
+            )
+            return
+
+        await query.answer()
+
+        if data == "account_admin_add":
+            context.user_data["account_add_step"] = "title"
+            context.user_data.pop("account_add_data", None)
+
+            await query.message.reply_text(
+                "Введи название позиции каталога (до 100 символов).\n"
+                "Для отмены: /canceladdaccount"
+            )
+
+        else:
+            rows = get_account_products(available_only=False)
+
+            if not rows:
+                await query.message.reply_text(
+                    "Каталог пуст. Добавить: /addaccount"
+                )
+                return
+
+            lines = ["📋 <b>КАТАЛОГ АККАУНТОВ</b>", ""]
+
+            for product_id, title, description, price, stock, active in rows:
+                state = "🟢 активен" if active else "⚪ скрыт"
+
+                lines.append(
+                    f"<b>#{product_id} — {escape(title)}</b>\n"
+                    f"Цена: {price} грн | Остаток: {stock} | {state}\n"
+                    f"{escape(description[:200])}\n"
+                )
+
+            lines.extend([
+                "Остаток: /accountstock ID КОЛИЧЕСТВО",
+                "Скрыть: /hideaccount ID",
+                "Показать: /showaccount ID",
+            ])
+
+            await query.message.reply_text(
+                "\n".join(lines),
+                parse_mode="HTML",
+            )
+
+        return
+
+    # ---------- РУЧНОЕ ПОДТВЕРЖДЕНИЕ ОПЛАТЫ АККАУНТА ----------
+
+    if data.startswith("account_paid_"):
+        if user.id not in ADMIN_IDS:
+            await query.answer(
+                "Только администратор может подтвердить оплату.",
+                show_alert=True,
+            )
+            return
+
+        try:
+            order_id = int(data.rsplit("_", 1)[1])
+        except ValueError:
+            await query.answer("Неверный номер заказа.")
+            return
+
+        try:
+            result, status = confirm_account_payment(order_id)
+
+        except Exception:
+            logging.exception(
+                "Не удалось подтвердить оплату аккаунта"
+            )
+            await query.answer(
+                "Ошибка базы данных.",
+                show_alert=True,
+            )
+            return
+
+        if status == "not_pending":
+            await query.answer(
+                "Заказ уже обработан или не найден.",
+                show_alert=True,
+            )
+            return
+
+        if status == "out_of_stock":
+            await query.answer(
+                "Товар уже закончился. Не подтверждай оплату.",
+                show_alert=True,
+            )
+            return
+
+        if status != "ok":
+            await query.answer(
+                "Не удалось подтвердить заказ.",
+                show_alert=True,
+            )
+            return
+
+        await query.answer("Оплата подтверждена.")
+
+        try:
+            await context.bot.send_message(
+                chat_id=result["chat_id"],
+                text=(
+                    f"✅ Оплата за позицию «{result['product_name']}» подтверждена.\n\n"
+                    "Администратор подготовит выдачу и свяжется с тобой через поддержку @TYRE229.\n"
+                    "Не отправляй никому коды входа, пароли или коды восстановления."
+                ),
+            )
+        except Exception:
+            logging.exception(
+                "Не удалось уведомить покупателя об оплате"
+            )
+
+        try:
+            await query.edit_message_text(
+                query.message.text
+                + f"\n\n✅ ОПЛАТА ПОДТВЕРЖДЕНА. Остаток: {result['stock_left']}",
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton(
+                        "📦 Отметить выдачу",
+                        callback_data=f"account_delivered_{order_id}",
+                    )
+                ]]),
+            )
+        except Exception:
+            logging.exception(
+                "Не удалось обновить карточку заказа"
+            )
+
+        return
+
+    # ---------- РУЧНАЯ ОТМЕТКА ВЫДАЧИ АККАУНТА ----------
+
+    if data.startswith("account_delivered_"):
+        if user.id not in ADMIN_IDS:
+            await query.answer(
+                "Только администратор может отметить выдачу.",
+                show_alert=True,
+            )
+            return
+
+        try:
+            order_id = int(data.rsplit("_", 1)[1])
+        except ValueError:
+            await query.answer("Неверный номер заказа.")
+            return
+
+        result = complete_account_order(order_id)
+
+        if not result:
+            await query.answer(
+                "Заказ не найден или ещё не оплачен.",
+                show_alert=True,
+            )
+            return
+
+        buyer_chat_id, product_name = result
+
+        await query.answer("Выдача отмечена.")
+
+        try:
+            await context.bot.send_message(
+                chat_id=buyer_chat_id,
+                text=(
+                    f"📦 Заказ «{product_name}» отмечен администратором как выданный.\n\n"
+                    "По вопросам получения товара обратись в поддержку @TYRE229.\n"
+                    "Не передавай одноразовые коды входа и пароли."
+                ),
+            )
+        except Exception:
+            logging.exception(
+                "Не удалось уведомить покупателя о выдаче"
+            )
+
+        try:
+            await query.edit_message_reply_markup(reply_markup=None)
+        except Exception:
+            pass
+
+        await query.message.reply_text(
+            f"✅ Заказ №{order_id} отмечен как выданный."
+        )
+        return
 
     # ---------- РУЧНОЕ УПРАВЛЕНИЕ ПРОДАЖАМИ ----------
 
@@ -760,8 +1332,9 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 result_text = "Ручное открытие отключено."
 
         except Exception:
-            logging.exception("Не удалось изменить режим работы магазина")
-
+            logging.exception(
+                "Не удалось изменить режим работы магазина"
+            )
             await query.answer(
                 "Не удалось сохранить режим. Проверь подключение к базе данных.",
                 show_alert=True,
@@ -870,6 +1443,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     "Оставить отзыв можно в личных сообщениях: @TYRE229."
                 ),
             )
+
         except Exception:
             set_order_status(order_id, "pending")
             logging.exception("Не удалось уведомить покупателя")
@@ -900,11 +1474,14 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 context.bot,
                 user.id,
             )
-        except Exception:
-            logging.exception("Не удалось проверить подписку на канал")
 
+        except Exception:
+            logging.exception(
+                "Не удалось проверить подписку на канал"
+            )
             await query.answer(
-                "Не удалось проверить подписку. Попробуй позже. Если ошибка повторяется, проверь, что бот добавлен администратором канала.",
+                "Не удалось проверить подписку. Попробуй позже. "
+                "Если ошибка повторяется, проверь, что бот добавлен администратором канала.",
                 show_alert=True,
             )
             return
@@ -930,10 +1507,14 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "premium",
             "custom_stars",
             "confirm",
+            "accounts",
         }
         or data.startswith("stars_")
         or data.startswith("gift_")
         or data.startswith("premium_")
+        or data.startswith("account_view_")
+        or data.startswith("account_buy_")
+        or data.startswith("account_confirm_")
     )
 
     if purchase_action:
@@ -942,9 +1523,11 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 context.bot,
                 user.id,
             )
-        except Exception:
-            logging.exception("Ошибка проверки подписки на канал")
 
+        except Exception:
+            logging.exception(
+                "Ошибка проверки подписки на канал"
+            )
             await query.answer(
                 "Не удалось проверить подписку. Попробуй позже.",
                 show_alert=True,
@@ -981,6 +1564,186 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "Выбери нужный раздел:",
             reply_markup=main_menu(is_admin=user.id in ADMIN_IDS),
         )
+
+    elif data == "accounts":
+        rows = get_account_products(available_only=True)
+
+        if not rows:
+            await query.message.reply_text(
+                "👤 Сейчас нет Telegram-аккаунтов в наличии.\n"
+                "Попробуй позже или напиши в поддержку @TYRE229."
+            )
+
+        else:
+            await query.message.reply_text(
+                "👤 <b>КАТАЛОГ TELEGRAM-АККАУНТОВ</b>\n\n"
+                "Выбери позицию, чтобы посмотреть описание и наличие.",
+                parse_mode="HTML",
+                reply_markup=account_products_keyboard(rows),
+            )
+
+    elif data.startswith("account_view_"):
+        try:
+            product_id = int(data.rsplit("_", 1)[1])
+        except ValueError:
+            return
+
+        product = get_account_product(product_id)
+
+        if not product or not product[5] or product[4] <= 0:
+            await query.message.reply_text(
+                "Эта позиция уже недоступна."
+            )
+            return
+
+        _, title, description, price, stock, active = product
+
+        await query.message.reply_text(
+            f"👤 <b>{escape(title)}</b>\n\n"
+            f"{escape(description)}\n\n"
+            f"💰 Цена: <b>{price} грн</b>\n"
+            f"📦 В наличии: <b>{stock}</b>\n\n"
+            "Для выдачи товара с тобой свяжется поддержка. "
+            "Бот не принимает и не пересылает коды входа или пароли.",
+            parse_mode="HTML",
+            reply_markup=account_detail_keyboard(product_id),
+        )
+
+    elif data.startswith("account_buy_"):
+        try:
+            product_id = int(data.rsplit("_", 1)[1])
+        except ValueError:
+            return
+
+        product = get_account_product(product_id)
+
+        if not product or not product[5] or product[4] <= 0:
+            await query.message.reply_text(
+                "Эта позиция уже недоступна."
+            )
+            return
+
+        _, title, description, price, stock, active = product
+
+        await query.message.reply_text(
+            f"📋 <b>ПРОВЕРЬ ЗАЯВКУ</b>\n\n"
+            f"Товар: {escape(title)}\n"
+            f"Описание: {escape(description)}\n"
+            f"Цена: <b>{price} грн</b>\n\n"
+            "После подтверждения появятся банковские реквизиты. "
+            "Оплату проверит администратор вручную.",
+            parse_mode="HTML",
+            reply_markup=account_confirm_keyboard(product_id),
+        )
+
+    elif data.startswith("account_confirm_"):
+        try:
+            product_id = int(data.rsplit("_", 1)[1])
+        except ValueError:
+            return
+
+        product = get_account_product(product_id)
+
+        if not product or not product[5] or product[4] <= 0:
+            await query.message.reply_text(
+                "Эта позиция уже недоступна."
+            )
+            return
+
+        _, title, description, price, stock, active = product
+
+        buyer_tag = (
+            f"@{user.username}"
+            if user.username
+            else str(user.id)
+        )
+
+        try:
+            order_id, amount_kop = create_order(
+                user_id=user.id,
+                chat_id=query.message.chat_id,
+                username=buyer_tag,
+                stars=0,
+                price=price,
+                product_type="account",
+                product_name=title,
+                product_details=description,
+                account_product_id=product_id,
+            )
+
+        except RuntimeError as error:
+            await query.message.reply_text(str(error))
+            return
+
+        except Exception:
+            logging.exception(
+                "Не удалось создать заказ аккаунта"
+            )
+            await query.message.reply_text(
+                "Не удалось оформить заявку. Попробуй позже."
+            )
+            return
+
+        delayed = not store_is_open()
+        opening_label = next_opening_label() if delayed else None
+
+        admin_text = (
+            "👤 НОВАЯ ЗАЯВКА НА TELEGRAM-АККАУНТ\n\n"
+            f"🧾 Заказ №{order_id}\n"
+            f"Позиция: {title}\n"
+            f"Описание: {description}\n"
+            f"Цена: {price} грн\n"
+            f"К оплате: {format_amount(amount_kop)} грн\n"
+            f"Покупатель: {buyer_tag}\n"
+            f"Telegram ID: {user.id}\n"
+            + (
+                f"Магазин закрыт; обработать после {opening_label}.\n"
+                if delayed else ""
+            )
+            + "Проверь поступление оплаты вручную. "
+            "Не запрашивай у покупателя коды входа или пароли."
+        )
+
+        admin_keyboard = InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton(
+                    "✅ Оплата подтверждена",
+                    callback_data=f"account_paid_{order_id}",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    "🚫 Отменить заявку",
+                    callback_data=f"cancelorder_{order_id}",
+                )
+            ],
+        ])
+
+        await query.message.reply_text(
+            f"✅ Заявка №{order_id} создана.\n\n"
+            f"Товар: {escape(title)}\n"
+            + payment_text(
+                amount_kop,
+                product_type="account",
+                delayed=delayed,
+                opening_label=opening_label,
+            ),
+            parse_mode="HTML",
+        )
+
+        for admin_id in ADMIN_IDS:
+            try:
+                await context.bot.send_message(
+                    chat_id=admin_id,
+                    text=admin_text,
+                    reply_markup=admin_keyboard,
+                )
+
+            except Exception:
+                logging.exception(
+                    "Не удалось отправить заявку админу %s",
+                    admin_id,
+                )
 
     elif data == "price":
         lines = [
@@ -1105,6 +1868,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             gift_index = int(data.split("_", 1)[1])
             gift_name, gift_stars, gift_price = GIFTS[gift_index]
+
         except (ValueError, IndexError):
             await query.message.reply_text(
                 "Такого подарка нет в списке."
@@ -1180,13 +1944,11 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         delayed_order = not store_is_open()
         opening_label = next_opening_label() if delayed_order else None
-
         recipient_label = "👤 Получатель"
 
         delay_note = (
             f"\n🌙 Магазин закрыт. Заказ ожидает открытия: {opening_label}.\n"
-            if delayed_order
-            else ""
+            if delayed_order else ""
         )
 
         admin_text = (
@@ -1246,6 +2008,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     text=admin_text,
                     reply_markup=admin_keyboard,
                 )
+
             except Exception:
                 logging.exception(
                     "Не удалось отправить заказ администратору %s",
@@ -1266,6 +2029,108 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.message
     user = update.effective_user
+
+    # ---------- МАСТЕР ДОБАВЛЕНИЯ ПОЗИЦИИ В КАТАЛОГ ----------
+
+    account_step = context.user_data.get("account_add_step")
+
+    if account_step:
+        if user.id not in ADMIN_IDS:
+            context.user_data.pop("account_add_step", None)
+            context.user_data.pop("account_add_data", None)
+            return
+
+        value = (message.text or "").strip()
+        data = context.user_data.setdefault("account_add_data", {})
+
+        if account_step == "title":
+            if not value or len(value) > 100:
+                await message.reply_text(
+                    "Название должно быть от 1 до 100 символов. Введи ещё раз."
+                )
+                return
+
+            data["title"] = value
+            context.user_data["account_add_step"] = "description"
+
+            await message.reply_text(
+                "Введи описание позиции (до 800 символов). "
+                "Не указывай телефоны, пароли или коды входа."
+            )
+            return
+
+        if account_step == "description":
+            if len(value) > 800:
+                await message.reply_text(
+                    "Описание слишком длинное. Максимум 800 символов."
+                )
+                return
+
+            data["description"] = value or "Описание не указано."
+            context.user_data["account_add_step"] = "price"
+
+            await message.reply_text(
+                "Введи цену в гривнах целым числом, например 250."
+            )
+            return
+
+        if account_step == "price":
+            if not value.isdigit() or not (1 <= int(value) <= 1000000):
+                await message.reply_text(
+                    "Введи цену целым числом от 1 до 1000000 грн."
+                )
+                return
+
+            data["price"] = int(value)
+            context.user_data["account_add_step"] = "stock"
+
+            await message.reply_text(
+                "Введи количество в наличии (целое число от 0 до 100000)."
+            )
+            return
+
+        if account_step == "stock":
+            if not value.isdigit() or not (0 <= int(value) <= 100000):
+                await message.reply_text(
+                    "Введи количество от 0 до 100000."
+                )
+                return
+
+            data["stock"] = int(value)
+
+            try:
+                product_id = add_account_product(
+                    data["title"],
+                    data["description"],
+                    data["price"],
+                    data["stock"],
+                )
+
+            except Exception:
+                logging.exception(
+                    "Не удалось добавить позицию аккаунта"
+                )
+
+                await message.reply_text(
+                    "Не удалось сохранить позицию в базе данных."
+                )
+
+                context.user_data.pop("account_add_step", None)
+                context.user_data.pop("account_add_data", None)
+                return
+
+            context.user_data.pop("account_add_step", None)
+            context.user_data.pop("account_add_data", None)
+
+            await message.reply_text(
+                f"✅ Позиция добавлена в каталог. ID: {product_id}\n\n"
+                f"Название: {data['title']}\n"
+                f"Цена: {data['price']} грн\n"
+                f"Наличие: {data['stock']}\n\n"
+                f"Изменить остаток: /accountstock {product_id} КОЛИЧЕСТВО\n"
+                f"Скрыть: /hideaccount {product_id}"
+            )
+            return
 
     # ---------- ПРИЧИНА ОТМЕНЫ ЗАКАЗА ----------
 
@@ -1293,6 +2158,7 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         try:
             result = cancel_order_db(order_id)
+
         except Exception:
             logging.exception("Ошибка отмены заказа")
 
@@ -1309,6 +2175,7 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         buyer_chat_id = result[0]
 
+        # Удаляем кнопки и показываем причину в исходном сообщении заказа.
         if admin_order_message_id and admin_order_chat_id:
             try:
                 await context.bot.edit_message_text(
@@ -1320,6 +2187,7 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     ),
                     reply_markup=None,
                 )
+
             except Exception:
                 logging.exception(
                     "Не удалось обновить сообщение заказа у администратора"
@@ -1372,8 +2240,11 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         try:
             users = get_active_users()
+
         except Exception:
-            logging.exception("Не удалось получить список пользователей")
+            logging.exception(
+                "Не удалось получить список пользователей"
+            )
 
             await message.reply_text(
                 "Не удалось загрузить список получателей."
@@ -1393,6 +2264,7 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     chat_id=chat_id,
                     text=broadcast_text,
                 )
+
                 sent += 1
                 await asyncio.sleep(0.05)
 
@@ -1603,6 +2475,13 @@ def main():
     app.add_handler(CommandHandler("broadcast", broadcast))
     app.add_handler(CommandHandler("cancelbroadcast", cancel_broadcast))
     app.add_handler(CommandHandler("stop", stop_broadcasts))
+
+    app.add_handler(CommandHandler("addaccount", add_account_command))
+    app.add_handler(CommandHandler("accounts", list_accounts_command))
+    app.add_handler(CommandHandler("accountstock", account_stock_command))
+    app.add_handler(CommandHandler("hideaccount", hide_account_command))
+    app.add_handler(CommandHandler("showaccount", show_account_command))
+    app.add_handler(CommandHandler("canceladdaccount", cancel_add_account_command))
 
     app.add_handler(CallbackQueryHandler(
         cancel_order,
