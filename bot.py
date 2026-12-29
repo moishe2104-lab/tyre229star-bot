@@ -444,9 +444,9 @@ def working_status():
         return "🟢 Магазин открыт"
 
     if manual_open_active():
-        return "🟢 Магазин открыт администратором вручную"
+        return "🟢 Магазин открыт администратором"
 
-    return "🔴 Магазин закрыт по графику"
+    return "🔴 Магазин закрыт"
 
 
 def main_menu(is_admin=False):
