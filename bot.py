@@ -314,7 +314,7 @@ def main_menu():
     keyboard = [
         [InlineKeyboardButton("⭐ Купить звёзды", callback_data="buy")],
         [InlineKeyboardButton("🎁 Купить подарки", callback_data="gifts")],
-        [InlineKeyboardButton("🎁 Купить Telegram Premium", callback_data="premium")],
+        [InlineKeyboardButton("💸 Купить Telegram Premium", callback_data="premium")],
         [InlineKeyboardButton("💰 Прайс", callback_data="price")],
         [InlineKeyboardButton("💎 TON — прайс", callback_data="ton")],
         [InlineKeyboardButton("💳 Реквизиты банков", callback_data="payment")],
