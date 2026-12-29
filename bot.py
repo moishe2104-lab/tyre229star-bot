@@ -73,9 +73,10 @@ CUSTOM_PRICE_PER_STAR = 0.80
 # ================== ПОДАРКИ ==================
 
 GIFTS = [
-    ("🎁 Мишка", 13, 12),
+    ("🧸 Мишка", 13, 12),
     ("🌹 Роза", 21, 21),
     ("🚀 Ракета", 43, 39),
+    ("🏆 Кубок", 85, 70),
 ]
 
 # ================== TELEGRAM PREMIUM ==================
@@ -231,12 +232,14 @@ def sales_paused():
             FROM bot_settings
             WHERE setting_key = 'sales_paused'
         """).fetchone()
+
     return bool(row and row[0].lower() == 'true')
 
 
 def set_sales_paused(paused: bool):
     """Сохраняет состояние ручной паузы; оно переживает перезапуск."""
     value = 'true' if paused else 'false'
+
     with db_connect() as conn:
         conn.execute("""
             INSERT INTO bot_settings (setting_key, setting_value)
@@ -252,12 +255,14 @@ def get_setting(setting_key: str, default: str = '') -> str:
             "SELECT setting_value FROM bot_settings WHERE setting_key = %s",
             (setting_key,),
         ).fetchone()
+
     return str(row[0]) if row else default
 
 
 def set_manual_open_until(until: datetime | None):
     """Устанавливает ручное открытие до ближайшего штатного открытия."""
     value = until.isoformat() if until else ''
+
     with db_connect() as conn:
         conn.execute("""
             INSERT INTO bot_settings (setting_key, setting_value)
@@ -269,6 +274,7 @@ def set_manual_open_until(until: datetime | None):
 
 def manual_open_active() -> bool:
     raw_value = get_setting('manual_open_until', '')
+
     if not raw_value:
         return False
 
@@ -288,13 +294,20 @@ def manual_open_active() -> bool:
 def is_within_schedule(now: datetime | None = None) -> bool:
     now = now or datetime.now(ZoneInfo('Europe/Kyiv'))
     current_time = now.timetz().replace(tzinfo=None)
+
     return time(9, 30) <= current_time < time(23, 30)
 
 
 def next_opening_datetime() -> datetime:
     """Ближайшее открытие по графику 09:30 Europe/Kyiv."""
     now = datetime.now(ZoneInfo('Europe/Kyiv'))
-    opening = now.replace(hour=9, minute=30, second=0, microsecond=0)
+
+    opening = now.replace(
+        hour=9,
+        minute=30,
+        second=0,
+        microsecond=0,
+    )
 
     if now >= opening:
         opening += timedelta(days=1)
@@ -463,7 +476,6 @@ def main_menu(is_admin=False):
                 )
             ])
 
-        # Дополнительное ручное открытие показывается только вне графика.
         if not is_within_schedule():
             if manual_open_active():
                 keyboard.append([
@@ -557,12 +569,7 @@ def format_amount(amount_kop):
     return f"{amount_kop // 100}.{amount_kop % 100:02d}"
 
 
-def payment_text(
-    amount_kop=None,
-    product_type="stars",
-    delayed=False,
-    opening_label=None,
-):
+def payment_text(amount_kop=None, product_type="stars", delayed=False, opening_label=None):
     mono = (
         escape(MONOBANK_CARD)
         if MONOBANK_CARD
@@ -595,13 +602,9 @@ def payment_text(
         amount = format_amount(amount_kop)
 
         if product_type == "stars":
-            delivery_text = (
-                "⭐ После начала обработки звёздочки поступят в течение 5 минут."
-            )
+            delivery_text = "⭐ После начала обработки звёздочки поступят в течение 5 минут."
         else:
-            delivery_text = (
-                "⭐ После начала обработки ожидайте выполнения заказа в течение 5 минут."
-            )
+            delivery_text = "⭐ После начала обработки ожидайте выполнения заказа в течение 5 минут."
 
         lines.extend([
             "",
@@ -616,10 +619,7 @@ def payment_text(
             lines.extend([
                 "",
                 "🌙 <b>МАГАЗИН СЕЙЧАС ЗАКРЫТ</b>",
-                (
-                    "Заказ будет обработан после открытия: "
-                    f"{escape(opening_label or '09:30 по Киеву')}."
-                ),
+                f"Заказ будет обработан после открытия: {escape(opening_label or '09:30 по Киеву')}.",
             ])
 
         lines.extend(["", delivery_text])
@@ -643,9 +643,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "🕒 Время работы: 09:30–23:30 (по Киеву)\n"
         f"{working_status()}\n\n"
         "Выбери нужный раздел:",
-        reply_markup=main_menu(
-            is_admin=update.effective_user.id in ADMIN_IDS
-        ),
+        reply_markup=main_menu(is_admin=update.effective_user.id in ADMIN_IDS),
     )
 
 
@@ -655,10 +653,7 @@ async def get_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-async def stop_broadcasts(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-):
+async def stop_broadcasts(update: Update, context: ContextTypes.DEFAULT_TYPE):
     unsubscribe_user(update.effective_user.id)
 
     await update.message.reply_text(
@@ -681,10 +676,7 @@ async def broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-async def cancel_broadcast(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-):
+async def cancel_broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.pop("broadcast_mode", None)
     await update.message.reply_text("Рассылка отменена.")
 
@@ -696,14 +688,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
     data = query.data or ""
     user = update.effective_user
 
-    # ---------- РУЧНОЕ УПРАВЛЕНИЕ ПРОДАЖАМИ ----------
-
-    if data in {
-        "pause_sales",
-        "resume_sales",
-        "open_manual",
-        "close_manual",
-    }:
+    if data in {"pause_sales", "resume_sales", "open_manual", "close_manual"}:
         if user.id not in ADMIN_IDS:
             await query.answer(
                 "Эта кнопка доступна только администратору.",
@@ -736,9 +721,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 result_text = "Ручное открытие отключено."
 
         except Exception:
-            logging.exception(
-                "Не удалось изменить режим работы магазина"
-            )
+            logging.exception("Не удалось изменить режим работы магазина")
 
             await query.answer(
                 "Не удалось сохранить режим. Проверь подключение к базе данных.",
@@ -753,8 +736,6 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             reply_markup=main_menu(is_admin=True),
         )
         return
-
-    # ---------- ОТМЕНА ЗАКАЗА АДМИНИСТРАТОРОМ ----------
 
     if data.startswith("cancelorder_"):
         if user.id not in ADMIN_IDS:
@@ -782,8 +763,6 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    # ---------- ЗАКАЗ НЕ ВЫПОЛНЕН ----------
-
     if data.startswith("notdone_"):
         if user.id not in ADMIN_IDS:
             await query.answer(
@@ -810,8 +789,6 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"❌ Заказ №{order_id} отмечен как невыполненный."
         )
         return
-
-    # ---------- ЗАКАЗ ВЫПОЛНЕН ----------
 
     if data.startswith("done_"):
         if user.id not in ADMIN_IDS:
@@ -871,16 +848,8 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    # ---------- ОСТАЛЬНЫЕ КНОПКИ ----------
-
     purchase_action = (
-        data in {
-            "buy",
-            "gifts",
-            "premium",
-            "custom_stars",
-            "confirm",
-        }
+        data in {"buy", "gifts", "premium", "custom_stars", "confirm"}
         or data.startswith("stars_")
         or data.startswith("gift_")
         or data.startswith("premium_")
@@ -900,9 +869,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         await query.message.reply_text(
             "Выбери нужный раздел:",
-            reply_markup=main_menu(
-                is_admin=user.id in ADMIN_IDS
-            ),
+            reply_markup=main_menu(is_admin=user.id in ADMIN_IDS),
         )
 
     elif data == "price":
@@ -918,9 +885,10 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         lines.extend([
             "",
             "🎁 <b>ПОДАРКИ:</b>",
-            "🎁 Мишка — 13 ⭐ / 12 грн",
+            "🧸 Мишка — 13 ⭐ / 12 грн",
             "🌹 Роза — 21 ⭐ / 21 грн",
             "🚀 Ракета — 43 ⭐ / 39 грн",
+            "🏆 Кубок — 85 ⭐ / 70 грн",
             "",
             "💎 <b>TELEGRAM PREMIUM:</b>",
             "3 месяца — 540 грн",
@@ -1101,18 +1069,12 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
         delayed_order = not store_is_open()
-        opening_label = (
-            next_opening_label()
-            if delayed_order
-            else None
-        )
-
+        opening_label = next_opening_label() if delayed_order else None
         recipient_label = "👤 Получатель"
 
         delay_note = (
             f"\n🌙 Магазин закрыт. Заказ ожидает открытия: {opening_label}.\n"
-            if delayed_order
-            else ""
+            if delayed_order else ""
         )
 
         admin_text = (
@@ -1172,7 +1134,6 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     text=admin_text,
                     reply_markup=admin_keyboard,
                 )
-
             except Exception:
                 logging.exception(
                     "Не удалось отправить заказ администратору %s",
@@ -1193,8 +1154,6 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.message
     user = update.effective_user
-
-    # ---------- ПРИЧИНА ОТМЕНЫ ЗАКАЗА ----------
 
     if "admin_cancel_order_id" in context.user_data:
         if user.id not in ADMIN_IDS:
@@ -1237,7 +1196,6 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         buyer_chat_id = result[0]
 
-        # Удаляем кнопки и показываем причину в исходном сообщении заказа.
         if admin_order_message_id and admin_order_chat_id:
             try:
                 await context.bot.edit_message_text(
@@ -1284,8 +1242,6 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         return
 
-    # ---------- РАССЫЛКА ----------
-
     if context.user_data.get("broadcast_mode"):
         if user.id not in ADMIN_IDS:
             return
@@ -1304,9 +1260,7 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             users = get_active_users()
 
         except Exception:
-            logging.exception(
-                "Не удалось получить список пользователей"
-            )
+            logging.exception("Не удалось получить список пользователей")
 
             await message.reply_text(
                 "Не удалось загрузить список получателей."
@@ -1369,8 +1323,6 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    # ---------- ПРОВЕРКА РУЧНОЙ ПАУЗЫ ----------
-
     if sales_paused() and context.user_data.get("step") in {
         "custom_stars",
         "username",
@@ -1381,8 +1333,6 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "Попробуй продолжить оформление позже."
         )
         return
-
-    # ---------- СОБСТВЕННОЕ КОЛИЧЕСТВО ЗВЁЗД ----------
 
     if context.user_data.get("step") == "custom_stars":
         raw_count = (
@@ -1432,8 +1382,6 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "Например: @username"
         )
         return
-
-    # ---------- ПОЛУЧЕНИЕ USERNAME ----------
 
     if context.user_data.get("step") != "username":
         return
