@@ -105,6 +105,19 @@ def init_db():
         """)
 
         conn.execute("""
+            CREATE TABLE IF NOT EXISTS bot_settings (
+                setting_key TEXT PRIMARY KEY,
+                setting_value TEXT NOT NULL
+            )
+        """)
+
+        conn.execute("""
+            INSERT INTO bot_settings (setting_key, setting_value)
+            VALUES ('sales_paused', 'false')
+            ON CONFLICT (setting_key) DO NOTHING
+        """)
+
+        conn.execute("""
             CREATE TABLE IF NOT EXISTS orders (
                 id BIGSERIAL PRIMARY KEY,
                 user_id BIGINT NOT NULL,
@@ -205,6 +218,29 @@ def get_active_users():
         """).fetchall()
 
 
+def sales_paused():
+    """Проверяет сохранённое в PostgreSQL состояние ручной паузы продаж."""
+    with db_connect() as conn:
+        row = conn.execute("""
+            SELECT setting_value
+            FROM bot_settings
+            WHERE setting_key = 'sales_paused'
+        """).fetchone()
+    return bool(row and row[0].lower() == 'true')
+
+
+def set_sales_paused(paused: bool):
+    """Сохраняет состояние продаж; оно переживает перезапуск бота."""
+    value = 'true' if paused else 'false'
+    with db_connect() as conn:
+        conn.execute("""
+            INSERT INTO bot_settings (setting_key, setting_value)
+            VALUES ('sales_paused', %s)
+            ON CONFLICT (setting_key)
+            DO UPDATE SET setting_value = EXCLUDED.setting_value
+        """, (value,))
+
+
 def create_order(
     user_id,
     chat_id,
@@ -301,26 +337,47 @@ def cancel_order_db(order_id):
 # ================== КЛАВИАТУРЫ ==================
 
 def working_status():
-    """Возвращает актуальный статус работы по времени Киева."""
+    """Возвращает статус с учётом ручной паузы и графика по Киеву."""
+    if sales_paused():
+        return "⏸ Продажи временно приостановлены администратором"
+
     now = datetime.now(ZoneInfo("Europe/Kyiv")).time()
     opening = time(9, 30)
     closing = time(23, 30)
+
     if opening <= now < closing:
         return "🟢 Сейчас работаем"
+
     return "🔴 Сейчас не работаем"
 
 
-def main_menu():
+def main_menu(is_admin=False):
     keyboard = [
         [InlineKeyboardButton("⭐ Купить звёзды", callback_data="buy")],
         [InlineKeyboardButton("🎁 Купить подарки", callback_data="gifts")],
-        [InlineKeyboardButton("💸 Купить Telegram Premium", callback_data="premium")],
+        [InlineKeyboardButton("🎁 Купить Telegram Premium", callback_data="premium")],
         [InlineKeyboardButton("💰 Прайс", callback_data="price")],
-        [InlineKeyboardButton("💎 TON — прайс", callback_data="ton")],
         [InlineKeyboardButton("💳 Реквизиты банков", callback_data="payment")],
         [InlineKeyboardButton("💬 Поддержка", url="https://t.me/TYRE229")],
         [InlineKeyboardButton("⭐ Отзывы", url="https://t.me/OTZYVYTYRE229")],
     ]
+
+    if is_admin:
+        if sales_paused():
+            keyboard.append([
+                InlineKeyboardButton(
+                    "▶️ Возобновить продажи",
+                    callback_data="resume_sales",
+                )
+            ])
+        else:
+            keyboard.append([
+                InlineKeyboardButton(
+                    "⏸ Приостановить продажи",
+                    callback_data="pause_sales",
+                )
+            ])
+
     return InlineKeyboardMarkup(keyboard)
 
 
@@ -428,11 +485,11 @@ def payment_text(amount_kop=None, product_type="stars"):
         ])
     else:
         amount = format_amount(amount_kop)
-        delivery_text = (
-            "⭐ После оплаты звёздочки поступят в течение 5 минут."
-            if product_type == "stars"
-            else "⭐ После оплаты ожидайте выполнения заказа в течение 5 минут."
-        )
+
+        if product_type == "stars":
+            delivery_text = "⭐ После оплаты звёздочки поступят в течение 5 минут."
+        else:
+            delivery_text = "⭐ После оплаты ожидайте выполнения заказа в течение 5 минут."
 
         lines.extend([
             "",
@@ -460,12 +517,11 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     await update.message.reply_text(
         "⭐ Добро пожаловать в TYRE229 STARS!\n\n"
-        "Здесь ты можешь купить Telegram Stars, подарки "
-        "и Telegram Premium.\n\n"
+        "Здесь доступны Telegram Stars, подарки и Telegram Premium.\n\n"
         "🕒 Время работы: 09:30–23:30 (по Киеву)\n"
         f"{working_status()}\n\n"
         "Выбери нужный раздел:",
-        reply_markup=main_menu(),
+        reply_markup=main_menu(is_admin=update.effective_user.id in ADMIN_IDS),
     )
 
 
@@ -509,6 +565,39 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     data = query.data or ""
     user = update.effective_user
+
+    # ---------- РУЧНОЕ УПРАВЛЕНИЕ ПРОДАЖАМИ ----------
+
+    if data in {"pause_sales", "resume_sales"}:
+        if user.id not in ADMIN_IDS:
+            await query.answer(
+                "Эта кнопка доступна только администратору.",
+                show_alert=True,
+            )
+            return
+
+        paused = data == "pause_sales"
+
+        try:
+            set_sales_paused(paused)
+        except Exception:
+            logging.exception("Не удалось изменить статус продаж")
+            await query.answer(
+                "Не удалось сохранить статус. Проверь подключение к базе данных.",
+                show_alert=True,
+            )
+            return
+
+        await query.answer(
+            "Продажи приостановлены." if paused else "Продажи возобновлены."
+        )
+
+        await query.message.reply_text(
+            f"{working_status()}\n\n"
+            "Кнопка управления обновлена:",
+            reply_markup=main_menu(is_admin=True),
+        )
+        return
 
     # ---------- ОТМЕНА ЗАКАЗА АДМИНИСТРАТОРОМ ----------
 
@@ -628,6 +717,20 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # ---------- ОСТАЛЬНЫЕ КНОПКИ ----------
 
+    purchase_action = (
+        data in {"buy", "gifts", "premium", "custom_stars", "confirm"}
+        or data.startswith("stars_")
+        or data.startswith("gift_")
+        or data.startswith("premium_")
+    )
+
+    if purchase_action and sales_paused():
+        await query.answer(
+            "Продажи временно приостановлены. Попробуй позже.",
+            show_alert=True,
+        )
+        return
+
     await query.answer()
 
     if data == "back":
@@ -635,7 +738,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         await query.message.reply_text(
             "Выбери нужный раздел:",
-            reply_markup=main_menu(),
+            reply_markup=main_menu(is_admin=user.id in ADMIN_IDS),
         )
 
     elif data == "price":
@@ -664,20 +767,6 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         await query.message.reply_text(
             "\n".join(lines),
-            parse_mode="HTML",
-        )
-
-    elif data == "ton":
-        await query.message.reply_text(
-            "💎 <b>ИНФОРМАЦИОННЫЙ ПРАЙС TON</b>\n\n"
-            "Минимальное количество: 0.1 TON\n\n"
-            "0.1 TON — 5 грн\n"
-            "0.5 TON — 20 грн\n"
-            "1 TON — 38 грн\n"
-            "2 TON — 77 грн\n"
-            "5 TON — 195 грн\n"
-            "10 TON — 385 грн\n\n"
-            "ℹ️ Цены указаны для ознакомления. Оплата и переводы TON через бота не поддерживаются.",
             parse_mode="HTML",
         )
 
@@ -848,6 +937,8 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return
 
+        recipient_label = "👤 Получатель"
+
         admin_text = (
             "🛒 НОВЫЙ ЗАКАЗ TYRE229 STARS!\n\n"
             f"🧾 Заказ №{order_id}\n"
@@ -855,7 +946,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"Детали: {product_details}\n"
             f"💰 Базовая цена: {price} грн\n"
             f"💳 К оплате: {format_amount(amount_kop)} грн\n"
-            f"👤 Получатель: {username}\n"
+            f"{recipient_label}: {username}\n"
             f"🆔 Покупатель: {user.id}\n"
             f"📱 Имя: {user.full_name}\n\n"
             "Проверь оплату и выполнение заказа вручную."
@@ -882,10 +973,12 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             ],
         ])
 
+        buyer_recipient_label = "Получатель"
+
         await query.message.reply_text(
             f"✅ Заказ №{order_id} оформлен!\n\n"
             f"Товар: {product_name}\n"
-            f"Получатель: {username}\n\n"
+            f"{buyer_recipient_label}: <code>{escape(username)}</code>\n\n"
             + payment_text(amount_kop, product_type),
             parse_mode="HTML",
         )
@@ -1085,6 +1178,17 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    # ---------- ПРОВЕРКА РУЧНОЙ ПАУЗЫ ----------
+
+    if sales_paused() and context.user_data.get("step") in {
+        "custom_stars", "username", "confirm"
+    }:
+        await message.reply_text(
+            "⏸ Продажи временно приостановлены администратором.\n"
+            "Попробуй продолжить оформление позже."
+        )
+        return
+
     # ---------- СОБСТВЕННОЕ КОЛИЧЕСТВО ЗВЁЗД ----------
 
     if context.user_data.get("step") == "custom_stars":
@@ -1191,7 +1295,7 @@ async def cancel_order(
 
     await query.message.reply_text(
         "Заказ отменён.",
-        reply_markup=main_menu(),
+        reply_markup=main_menu(is_admin=update.effective_user.id in ADMIN_IDS),
     )
 
 
