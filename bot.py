@@ -449,6 +449,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "⭐ Добро пожаловать в TYRE229 STARS!\n\n"
         "Здесь ты можешь купить Telegram Stars, подарки "
         "и Telegram Premium.\n\n"
+        "🕒 Время работы: 09:30–23:30\n\n"
         "Выбери нужный раздел:",
         reply_markup=main_menu(),
     )
@@ -585,10 +586,8 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 text=(
                     "✅ Ваш заказ выполнен!\n\n"
                     "Спасибо, что воспользовались TYRE229 STARS! ⭐\n\n"
-                    "Пришлите, пожалуйста, фото полученных звёзд "
-                    "или подарка и свой отзыв в личные сообщения: "
-                    "@TYRE229.\n\n"
-                    "Будем благодарны за вашу оценку! ❤️"
+                    "Будем благодарны за ваш отзыв! ❤️\n"
+                    "Оставить отзыв можно в личных сообщениях: @TYRE229."
                 ),
             )
         except Exception:
@@ -665,7 +664,8 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data["step"] = "custom_stars"
 
         await query.message.reply_text(
-            "✍️ Введи количество звёзд (минимум 50)."
+            "✍️ Введи количество звёзд (минимум 50).\n\n"
+            "💰 Цена — 0,80 грн за 1 звезду."
         )
 
     elif data == "gifts":
@@ -1093,7 +1093,7 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "price": custom_price,
             "product_name": f"{custom_stars} ⭐",
             "product_details": (
-                f"{custom_stars} ⭐ (своё количество, 0,80 грн/звезда)"
+                f"{custom_stars} ⭐ (своё количество)"
             ),
         })
 
