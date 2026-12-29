@@ -4,6 +4,8 @@ import asyncio
 import logging
 import secrets
 from html import escape
+from datetime import datetime, time
+from zoneinfo import ZoneInfo
 
 import psycopg
 from dotenv import load_dotenv
@@ -298,12 +300,23 @@ def cancel_order_db(order_id):
 
 # ================== КЛАВИАТУРЫ ==================
 
+def working_status():
+    """Возвращает актуальный статус работы по времени Киева."""
+    now = datetime.now(ZoneInfo("Europe/Kyiv")).time()
+    opening = time(9, 30)
+    closing = time(23, 30)
+    if opening <= now < closing:
+        return "🟢 Сейчас работаем"
+    return "🔴 Сейчас не работаем"
+
+
 def main_menu():
     keyboard = [
         [InlineKeyboardButton("⭐ Купить звёзды", callback_data="buy")],
         [InlineKeyboardButton("🎁 Купить подарки", callback_data="gifts")],
-        [InlineKeyboardButton("💎 Купить Telegram Premium", callback_data="premium")],
+        [InlineKeyboardButton("🎁 Купить Telegram Premium", callback_data="premium")],
         [InlineKeyboardButton("💰 Прайс", callback_data="price")],
+        [InlineKeyboardButton("💎 TON — прайс", callback_data="ton")],
         [InlineKeyboardButton("💳 Реквизиты банков", callback_data="payment")],
         [InlineKeyboardButton("💬 Поддержка", url="https://t.me/TYRE229")],
         [InlineKeyboardButton("⭐ Отзывы", url="https://t.me/OTZYVYTYRE229")],
@@ -449,7 +462,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "⭐ Добро пожаловать в TYRE229 STARS!\n\n"
         "Здесь ты можешь купить Telegram Stars, подарки "
         "и Telegram Premium.\n\n"
-        "🕒 Время работы: 09:30–23:30\n\n"
+        "🕒 Время работы: 09:30–23:30 (по Киеву)\n"
+        f"{working_status()}\n\n"
         "Выбери нужный раздел:",
         reply_markup=main_menu(),
     )
@@ -653,6 +667,20 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             parse_mode="HTML",
         )
 
+    elif data == "ton":
+        await query.message.reply_text(
+            "💎 <b>ИНФОРМАЦИОННЫЙ ПРАЙС TON</b>\n\n"
+            "Минимальное количество: 0.1 TON\n\n"
+            "0.1 TON — 5 грн\n"
+            "0.5 TON — 20 грн\n"
+            "1 TON — 38 грн\n"
+            "2 TON — 77 грн\n"
+            "5 TON — 195 грн\n"
+            "10 TON — 385 грн\n\n"
+            "ℹ️ Цены указаны для ознакомления. Оплата и переводы TON через бота не поддерживаются.",
+            parse_mode="HTML",
+        )
+
     elif data == "buy":
         await query.message.reply_text(
             "⭐ Выбери количество звёзд:",
@@ -676,7 +704,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     elif data == "premium":
         await query.message.reply_text(
-            "💎 Выбери срок Telegram Premium:",
+            "🎁 Выбери срок Telegram Premium:",
             reply_markup=premium_keyboard(),
         )
 
