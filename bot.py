@@ -444,7 +444,13 @@ def set_order_status(order_id, status):
             SET status = %s
             WHERE id = %s
         """, (status, order_id))
-
+def get_order_contact(order_id):
+    with db_connect() as conn:
+        return conn.execute("""
+            SELECT chat_id, username, product_name
+            FROM orders
+            WHERE id = %s
+        """, (order_id,)).fetchone()
 
 def cancel_order_db(order_id):
     with db_connect() as conn:
