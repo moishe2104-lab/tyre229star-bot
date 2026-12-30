@@ -30,6 +30,7 @@ DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 MONOBANK_CARD = os.getenv("MONOBANK_CARD", "").strip()
 PRIVATBANK_CARD = os.getenv("PRIVATBANK_CARD", "").strip()
 
+# Канал, на который нужна подписка перед оформлением заказа.
 REQUIRED_CHANNEL = "@TYRE229STARS"
 REQUIRED_CHANNEL_URL = "https://t.me/TYRE229STARS"
 
@@ -245,6 +246,7 @@ def get_active_users():
 
 
 def sales_paused():
+    """Проверяет сохранённое в PostgreSQL состояние ручной паузы продаж."""
     with db_connect() as conn:
         row = conn.execute("""
             SELECT setting_value
@@ -256,6 +258,7 @@ def sales_paused():
 
 
 def set_sales_paused(paused: bool):
+    """Сохраняет состояние ручной паузы; оно переживает перезапуск."""
     value = 'true' if paused else 'false'
 
     with db_connect() as conn:
@@ -278,6 +281,7 @@ def get_setting(setting_key: str, default: str = '') -> str:
 
 
 def set_manual_open_until(until: datetime | None):
+    """Устанавливает ручное открытие до ближайшего штатного открытия."""
     value = until.isoformat() if until else ''
 
     with db_connect() as conn:
@@ -316,6 +320,7 @@ def is_within_schedule(now: datetime | None = None) -> bool:
 
 
 def next_opening_datetime() -> datetime:
+    """Ближайшее открытие по графику 09:30 Europe/Kyiv."""
     now = datetime.now(ZoneInfo('Europe/Kyiv'))
 
     opening = now.replace(
@@ -332,6 +337,7 @@ def next_opening_datetime() -> datetime:
 
 
 def open_manually_until_morning():
+    """Открывает магазин вручную до ближайшего штатного открытия."""
     set_sales_paused(False)
     set_manual_open_until(next_opening_datetime())
 
@@ -440,24 +446,6 @@ def set_order_status(order_id, status):
         """, (status, order_id))
 
 
-def get_order_for_admin_message(order_id):
-    with db_connect() as conn:
-        return conn.execute("""
-            SELECT chat_id, product_type, product_name, status
-            FROM orders
-            WHERE id = %s
-        """, (order_id,)).fetchone()
-
-
-def admin_message_keyboard(order_id):
-    return InlineKeyboardMarkup([[
-        InlineKeyboardButton(
-            "📨 Написать покупателю",
-            callback_data=f"adminmsg_{order_id}",
-        )
-    ]])
-
-
 def cancel_order_db(order_id):
     with db_connect() as conn:
         return conn.execute("""
@@ -529,6 +517,7 @@ def set_account_product_active(product_id, active):
 
 
 def confirm_account_payment(order_id):
+    """Подтверждает оплату и атомарно уменьшает остаток каталога."""
     with db_connect() as conn:
         order = conn.execute("""
             SELECT chat_id, account_product_id, product_name
@@ -583,6 +572,7 @@ def complete_account_order(order_id):
 # ================== КЛАВИАТУРЫ ==================
 
 def working_status():
+    """Статус магазина с учётом графика и ручного открытия."""
     if sales_paused():
         return "⏸ Продажи временно приостановлены администратором"
 
@@ -937,6 +927,7 @@ def subscription_keyboard():
 
 
 async def is_channel_subscribed(bot, user_id: int) -> bool:
+    """Проверяет подписку на канал; бот должен быть администратором канала."""
     member = await bot.get_chat_member(
         chat_id=REQUIRED_CHANNEL,
         user_id=user_id,
@@ -1110,83 +1101,6 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
     data = query.data or ""
     user = update.effective_user
 
-    # ---------- ГОТОВЫЕ СООБЩЕНИЯ ПОКУПАТЕЛЮ ----------
-
-    if data.startswith("adminmsg_") or data.startswith("adminmsgsend_"):
-        if user.id not in ADMIN_IDS:
-            await query.answer("Доступно только администратору.", show_alert=True)
-            return
-
-        if data.startswith("adminmsgsend_"):
-            parts = data.split("_")
-            try:
-                order_id = int(parts[1])
-                template_id = parts[2]
-            except (ValueError, IndexError):
-                await query.answer("Некорректная команда.", show_alert=True)
-                return
-
-            templates = {
-                "payment": "✅ Оплата по вашему заказу подтверждена. Спасибо!",
-                "work": "⏳ Ваш заказ принят в обработку. Пожалуйста, ожидайте.",
-                "ready": "📦 Ваш заказ готов. По вопросам получения обратитесь в поддержку @TYRE229.",
-                "help": "ℹ️ По вашему заказу есть обновление. Если нужна помощь, напишите в поддержку @TYRE229.",
-            }
-            text_to_send = templates.get(template_id)
-            if not text_to_send:
-                await query.answer("Неизвестный шаблон.", show_alert=True)
-                return
-
-            order = get_order_for_admin_message(order_id)
-            if not order:
-                await query.answer("Заказ не найден.", show_alert=True)
-                return
-
-            try:
-                await context.bot.send_message(chat_id=order[0], text=text_to_send)
-            except Exception:
-                logging.exception("Не удалось отправить уведомление покупателю")
-                await query.answer("Не удалось отправить сообщение.", show_alert=True)
-                return
-
-            await query.answer("Сообщение отправлено покупателю.")
-            await query.message.reply_text(
-                f"📨 Уведомление отправлено по заказу №{order_id}. "
-                "Можно отправить ещё одно через кнопку в карточке заказа."
-            )
-            return
-
-        try:
-            order_id = int(data.split("_", 1)[1])
-        except ValueError:
-            await query.answer("Неверный номер заказа.", show_alert=True)
-            return
-
-        order = get_order_for_admin_message(order_id)
-        if not order:
-            await query.answer("Заказ не найден.", show_alert=True)
-            return
-
-        await query.answer()
-        keyboard = InlineKeyboardMarkup([
-            [InlineKeyboardButton("✍️ Написать своё сообщение", callback_data=f"adminmsgcustom_{order_id}")],
-            [InlineKeyboardButton("✅ Оплата подтверждена", callback_data=f"adminmsgsend_{order_id}_payment")],
-            [InlineKeyboardButton("⏳ Заказ в обработке", callback_data=f"adminmsgsend_{order_id}_work")],
-            [InlineKeyboardButton("📦 Заказ готов", callback_data=f"adminmsgsend_{order_id}_ready")],
-            [InlineKeyboardButton("ℹ️ Обновление по заказу", callback_data=f"adminmsgsend_{order_id}_help")],
-            [InlineKeyboardButton("↩️ Назад к заказу", callback_data="adminmsgback")],
-        ])
-        await query.message.reply_text(
-            f"📨 Сообщение покупателю по заказу №{order_id}\n"
-            f"Товар: {order[2]}\n\nВыбери готовое уведомление:",
-            reply_markup=keyboard,
-        )
-        return
-
-    if data == "adminmsgback":
-        await query.answer("Открой кнопку сообщений в карточке заказа ещё раз.")
-        return
-
     # ---------- АДМИНСКИЙ КАТАЛОГ АККАУНТОВ ----------
 
     if data in {"account_admin_add", "account_admin_list"}:
@@ -1311,39 +1225,12 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.edit_message_text(
                 query.message.text
                 + f"\n\n✅ ОПЛАТА ПОДТВЕРЖДЕНА. Остаток: {result['stock_left']}",
-                reply_markup=InlineKeyboardMarkup([
-                    [InlineKeyboardButton(
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton(
                         "📦 Отметить выдачу",
                         callback_data=f"account_delivered_{order_id}",
-                    )],
-                    [InlineKeyboardButton(
-                        "📨 Написать покупателю",
-                        callback_data=f"adminmsg_{order_id}",
-                    )],
-                ]),
-            )
-        except Exception:
-            logging.exception(
-                "Не удалось обновить карточку заказа"
-            )        except Exception:
-            logging.exception(
-                "Не удалось уведомить покупателя об оплате"
-            )
-
-        try:
-            await query.edit_message_text(
-                query.message.text
-                + f"\n\n✅ ОПЛАТА ПОДТВЕРЖДЕНА. Остаток: {result['stock_left']}",
-                reply_markup=InlineKeyboardMarkup([
-                    [InlineKeyboardButton(
-                        "📦 Отметить выдачу",
-                        callback_data=f"account_delivered_{order_id}",
-                    )],
-                    [InlineKeyboardButton(
-                        "📨 Написать покупателю",
-                        callback_data=f"adminmsg_{order_id}",
-                    )],
-                ]),
+                    )
+                ]]),
             )
         except Exception:
             logging.exception(
@@ -1396,9 +1283,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
 
         try:
-            await query.edit_message_reply_markup(
-                reply_markup=admin_message_keyboard(order_id)
-            )
+            await query.edit_message_reply_markup(reply_markup=None)
         except Exception:
             pass
 
@@ -1512,9 +1397,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         set_order_status(order_id, "not_completed")
 
         try:
-            await query.edit_message_reply_markup(
-                reply_markup=admin_message_keyboard(order_id)
-            )
+            await query.edit_message_reply_markup(reply_markup=None)
         except Exception:
             pass
 
@@ -1574,9 +1457,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         set_order_status(order_id, "completed")
 
         try:
-            await query.edit_message_reply_markup(
-                reply_markup=admin_message_keyboard(order_id)
-            )
+            await query.edit_message_reply_markup(reply_markup=None)
         except Exception:
             pass
 
@@ -1762,3 +1643,868 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
         product = get_account_product(product_id)
+
+        if not product or not product[5] or product[4] <= 0:
+            await query.message.reply_text(
+                "Эта позиция уже недоступна."
+            )
+            return
+
+        _, title, description, price, stock, active = product
+
+        buyer_tag = (
+            f"@{user.username}"
+            if user.username
+            else str(user.id)
+        )
+
+        try:
+            order_id, amount_kop = create_order(
+                user_id=user.id,
+                chat_id=query.message.chat_id,
+                username=buyer_tag,
+                stars=0,
+                price=price,
+                product_type="account",
+                product_name=title,
+                product_details=description,
+                account_product_id=product_id,
+            )
+
+        except RuntimeError as error:
+            await query.message.reply_text(str(error))
+            return
+
+        except Exception:
+            logging.exception(
+                "Не удалось создать заказ аккаунта"
+            )
+            await query.message.reply_text(
+                "Не удалось оформить заявку. Попробуй позже."
+            )
+            return
+
+        delayed = not store_is_open()
+        opening_label = next_opening_label() if delayed else None
+
+        admin_text = (
+            "👤 НОВАЯ ЗАЯВКА НА TELEGRAM-АККАУНТ\n\n"
+            f"🧾 Заказ №{order_id}\n"
+            f"Позиция: {title}\n"
+            f"Описание: {description}\n"
+            f"Цена: {price} грн\n"
+            f"К оплате: {format_amount(amount_kop)} грн\n"
+            f"Покупатель: {buyer_tag}\n"
+            f"Telegram ID: {user.id}\n"
+            + (
+                f"Магазин закрыт; обработать после {opening_label}.\n"
+                if delayed else ""
+            )
+            + "Проверь поступление оплаты вручную. "
+            "Не запрашивай у покупателя коды входа или пароли."
+        )
+
+        admin_keyboard = InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton(
+                    "✅ Оплата подтверждена",
+                    callback_data=f"account_paid_{order_id}",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    "🚫 Отменить заявку",
+                    callback_data=f"cancelorder_{order_id}",
+                )
+            ],
+        ])
+
+        await query.message.reply_text(
+            f"✅ Заявка №{order_id} создана.\n\n"
+            f"Товар: {escape(title)}\n"
+            + payment_text(
+                amount_kop,
+                product_type="account",
+                delayed=delayed,
+                opening_label=opening_label,
+            ),
+            parse_mode="HTML",
+        )
+
+        for admin_id in ADMIN_IDS:
+            try:
+                await context.bot.send_message(
+                    chat_id=admin_id,
+                    text=admin_text,
+                    reply_markup=admin_keyboard,
+                )
+
+            except Exception:
+                logging.exception(
+                    "Не удалось отправить заявку админу %s",
+                    admin_id,
+                )
+
+    elif data == "price":
+        lines = [
+            "⭐ <b>ПРАЙС TYRE229 STARS</b>",
+            "",
+            "⭐ <b>ЗВЁЗДЫ:</b>",
+        ]
+
+        for stars, price in PRICES.items():
+            lines.append(f"{stars} ⭐ — {price} грн")
+
+        lines.extend([
+            "",
+            "🎁 <b>ПОДАРКИ:</b>",
+            "🧸 Мишка — 13 ⭐ / 12 грн",
+            "🌹 Роза — 21 ⭐ / 21 грн",
+            "🚀 Ракета — 43 ⭐ / 39 грн",
+            "🏆 Кубок — 85 ⭐ / 70 грн",
+            "",
+            "💎 <b>TELEGRAM PREMIUM:</b>",
+            "3 месяца — 540 грн",
+            "6 месяцев — 720 грн",
+            "1 год — 1300 грн",
+        ])
+
+        await query.message.reply_text(
+            "\n".join(lines),
+            parse_mode="HTML",
+        )
+
+    elif data == "buy":
+        await query.message.reply_text(
+            "⭐ Выбери количество звёзд:",
+            reply_markup=stars_keyboard(),
+        )
+
+    elif data == "custom_stars":
+        context.user_data.clear()
+        context.user_data["step"] = "custom_stars"
+
+        await query.message.reply_text(
+            "✍️ Введи количество звёзд (минимум 50).\n\n"
+            "💰 Цена — 0,80 грн за 1 звезду."
+        )
+
+    elif data == "gifts":
+        await query.message.reply_text(
+            "🎁 Выбери подарок:",
+            reply_markup=gifts_keyboard(),
+        )
+
+    elif data == "premium":
+        await query.message.reply_text(
+            "🎁 Выбери срок Telegram Premium:",
+            reply_markup=premium_keyboard(),
+        )
+
+    elif data.startswith("premium_"):
+        try:
+            months = int(data.split("_", 1)[1])
+        except ValueError:
+            return
+
+        if months not in PREMIUM:
+            await query.message.reply_text(
+                "Такого варианта Premium нет."
+            )
+            return
+
+        price = PREMIUM[months]
+
+        if months == 12:
+            product_name = "Telegram Premium — 1 год"
+        else:
+            product_name = f"Telegram Premium — {months} месяцев"
+
+        context.user_data.clear()
+        context.user_data.update({
+            "step": "username",
+            "product_type": "premium",
+            "stars": 0,
+            "price": price,
+            "product_name": product_name,
+            "product_details": product_name,
+        })
+
+        await query.message.reply_text(
+            f"💎 Ты выбрал {product_name} за {price} грн.\n\n"
+            "Теперь отправь Telegram username получателя.\n"
+            "Например: @username"
+        )
+
+    elif data.startswith("stars_"):
+        try:
+            stars = int(data.split("_", 1)[1])
+        except ValueError:
+            return
+
+        if stars not in PRICES:
+            await query.message.reply_text(
+                "Такого количества нет в прайсе."
+            )
+            return
+
+        context.user_data.clear()
+        context.user_data.update({
+            "step": "username",
+            "product_type": "stars",
+            "stars": stars,
+            "price": PRICES[stars],
+            "product_name": f"{stars} ⭐",
+            "product_details": f"{stars} ⭐",
+        })
+
+        await query.message.reply_text(
+            f"Ты выбрал {stars} ⭐ за {PRICES[stars]} грн.\n\n"
+            "Теперь отправь Telegram username получателя.\n"
+            "Например: @username"
+        )
+
+    elif data.startswith("gift_"):
+        try:
+            gift_index = int(data.split("_", 1)[1])
+            gift_name, gift_stars, gift_price = GIFTS[gift_index]
+
+        except (ValueError, IndexError):
+            await query.message.reply_text(
+                "Такого подарка нет в списке."
+            )
+            return
+
+        context.user_data.clear()
+        context.user_data.update({
+            "step": "username",
+            "product_type": "gift",
+            "stars": gift_stars,
+            "price": gift_price,
+            "product_name": gift_name,
+            "product_details": f"{gift_stars} ⭐",
+        })
+
+        await query.message.reply_text(
+            f"Ты выбрал {gift_name} ({gift_stars} ⭐) "
+            f"за {gift_price} грн.\n\n"
+            "Теперь отправь Telegram username получателя.\n"
+            "Например: @username"
+        )
+
+    elif data == "confirm":
+        if context.user_data.get("step") != "confirm":
+            await query.message.reply_text(
+                "Начни оформление заказа заново: /start"
+            )
+            return
+
+        username = context.user_data.get("buyer_username")
+        product_type = context.user_data.get("product_type")
+        product_name = context.user_data.get("product_name")
+        product_details = context.user_data.get("product_details", "")
+        stars = context.user_data.get("stars")
+        price = context.user_data.get("price")
+
+        if (
+            not username
+            or not product_name
+            or price is None
+            or stars is None
+        ):
+            await query.message.reply_text(
+                "Начни оформление заказа заново: /start"
+            )
+            return
+
+        try:
+            order_id, amount_kop = create_order(
+                user_id=user.id,
+                chat_id=query.message.chat_id,
+                username=username,
+                stars=stars,
+                price=price,
+                product_type=product_type,
+                product_name=product_name,
+                product_details=product_details,
+            )
+
+        except RuntimeError as error:
+            await query.message.reply_text(str(error))
+            return
+
+        except Exception:
+            logging.exception("Не удалось сохранить заказ")
+
+            await query.message.reply_text(
+                "Не удалось оформить заказ из-за ошибки базы данных. "
+                "Попробуй позже."
+            )
+            return
+
+        delayed_order = not store_is_open()
+        opening_label = next_opening_label() if delayed_order else None
+        recipient_label = "👤 Получатель"
+
+        delay_note = (
+            f"\n🌙 Магазин закрыт. Заказ ожидает открытия: {opening_label}.\n"
+            if delayed_order else ""
+        )
+
+        admin_text = (
+            "🛒 НОВЫЙ ЗАКАЗ TYRE229 STARS!\n\n"
+            f"🧾 Заказ №{order_id}\n"
+            f"Товар: {product_name}\n"
+            f"Детали: {product_details}\n"
+            f"💰 Базовая цена: {price} грн\n"
+            f"💳 К оплате: {format_amount(amount_kop)} грн\n"
+            f"{recipient_label}: {username}\n"
+            f"🆔 Покупатель: {user.id}\n"
+            f"📱 Имя: {user.full_name}\n"
+            f"{delay_note}\n"
+            "Проверь оплату и выполнение заказа вручную."
+        )
+
+        admin_keyboard = InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton(
+                    "✅ Заказ выполнен",
+                    callback_data=f"done_{order_id}",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    "❌ Заказ не выполнен",
+                    callback_data=f"notdone_{order_id}",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    "🚫 Заказ отменён",
+                    callback_data=f"cancelorder_{order_id}",
+                )
+            ],
+        ])
+
+        buyer_recipient_label = "Получатель"
+
+        await query.message.reply_text(
+            f"✅ Заказ №{order_id} оформлен!\n\n"
+            f"Товар: {product_name}\n"
+            f"{buyer_recipient_label}: <code>{escape(username)}</code>\n\n"
+            + payment_text(
+                amount_kop,
+                product_type,
+                delayed=delayed_order,
+                opening_label=opening_label,
+            ),
+            parse_mode="HTML",
+        )
+
+        for admin_id in ADMIN_IDS:
+            try:
+                await context.bot.send_message(
+                    chat_id=admin_id,
+                    text=admin_text,
+                    reply_markup=admin_keyboard,
+                )
+
+            except Exception:
+                logging.exception(
+                    "Не удалось отправить заказ администратору %s",
+                    admin_id,
+                )
+
+        context.user_data.clear()
+
+    elif data == "payment":
+        await query.message.reply_text(
+            payment_text(),
+            parse_mode="HTML",
+        )
+
+
+# ================== ТЕКСТОВЫЕ СООБЩЕНИЯ ==================
+
+async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.message
+    user = update.effective_user
+
+    # ---------- МАСТЕР ДОБАВЛЕНИЯ ПОЗИЦИИ В КАТАЛОГ ----------
+
+    account_step = context.user_data.get("account_add_step")
+
+    if account_step:
+        if user.id not in ADMIN_IDS:
+            context.user_data.pop("account_add_step", None)
+            context.user_data.pop("account_add_data", None)
+            return
+
+        value = (message.text or "").strip()
+        data = context.user_data.setdefault("account_add_data", {})
+
+        if account_step == "title":
+            if not value or len(value) > 100:
+                await message.reply_text(
+                    "Название должно быть от 1 до 100 символов. Введи ещё раз."
+                )
+                return
+
+            data["title"] = value
+            context.user_data["account_add_step"] = "description"
+
+            await message.reply_text(
+                "Введи описание позиции (до 800 символов). "
+                "Не указывай телефоны, пароли или коды входа."
+            )
+            return
+
+        if account_step == "description":
+            if len(value) > 800:
+                await message.reply_text(
+                    "Описание слишком длинное. Максимум 800 символов."
+                )
+                return
+
+            data["description"] = value or "Описание не указано."
+            context.user_data["account_add_step"] = "price"
+
+            await message.reply_text(
+                "Введи цену в гривнах целым числом, например 250."
+            )
+            return
+
+        if account_step == "price":
+            if not value.isdigit() or not (1 <= int(value) <= 1000000):
+                await message.reply_text(
+                    "Введи цену целым числом от 1 до 1000000 грн."
+                )
+                return
+
+            data["price"] = int(value)
+            context.user_data["account_add_step"] = "stock"
+
+            await message.reply_text(
+                "Введи количество в наличии (целое число от 0 до 100000)."
+            )
+            return
+
+        if account_step == "stock":
+            if not value.isdigit() or not (0 <= int(value) <= 100000):
+                await message.reply_text(
+                    "Введи количество от 0 до 100000."
+                )
+                return
+
+            data["stock"] = int(value)
+
+            try:
+                product_id = add_account_product(
+                    data["title"],
+                    data["description"],
+                    data["price"],
+                    data["stock"],
+                )
+
+            except Exception:
+                logging.exception(
+                    "Не удалось добавить позицию аккаунта"
+                )
+
+                await message.reply_text(
+                    "Не удалось сохранить позицию в базе данных."
+                )
+
+                context.user_data.pop("account_add_step", None)
+                context.user_data.pop("account_add_data", None)
+                return
+
+            context.user_data.pop("account_add_step", None)
+            context.user_data.pop("account_add_data", None)
+
+            await message.reply_text(
+                f"✅ Позиция добавлена в каталог. ID: {product_id}\n\n"
+                f"Название: {data['title']}\n"
+                f"Цена: {data['price']} грн\n"
+                f"Наличие: {data['stock']}\n\n"
+                f"Изменить остаток: /accountstock {product_id} КОЛИЧЕСТВО\n"
+                f"Скрыть: /hideaccount {product_id}"
+            )
+            return
+
+    # ---------- ПРИЧИНА ОТМЕНЫ ЗАКАЗА ----------
+
+    if "admin_cancel_order_id" in context.user_data:
+        if user.id not in ADMIN_IDS:
+            return
+
+        reason = (message.text or "").strip()
+
+        if not reason:
+            await message.reply_text(
+                "Напиши причину отмены текстом."
+            )
+            return
+
+        order_id = context.user_data.pop("admin_cancel_order_id")
+        admin_order_message_id = context.user_data.pop(
+            "admin_order_message_id",
+            None,
+        )
+        admin_order_chat_id = context.user_data.pop(
+            "admin_order_chat_id",
+            None,
+        )
+
+        try:
+            result = cancel_order_db(order_id)
+
+        except Exception:
+            logging.exception("Ошибка отмены заказа")
+
+            await message.reply_text(
+                "Не удалось отменить заказ из-за ошибки базы данных."
+            )
+            return
+
+        if not result:
+            await message.reply_text(
+                "⚠️ Заказ уже обработан, отменён или не найден."
+            )
+            return
+
+        buyer_chat_id = result[0]
+
+        # Удаляем кнопки и показываем причину в исходном сообщении заказа.
+        if admin_order_message_id and admin_order_chat_id:
+            try:
+                await context.bot.edit_message_text(
+                    chat_id=admin_order_chat_id,
+                    message_id=admin_order_message_id,
+                    text=(
+                        "🚫 ЗАКАЗ ОТМЕЧЕН КАК ОТМЕНЁН\n\n"
+                        f"Причина: {reason}"
+                    ),
+                    reply_markup=None,
+                )
+
+            except Exception:
+                logging.exception(
+                    "Не удалось обновить сообщение заказа у администратора"
+                )
+
+        try:
+            await context.bot.send_message(
+                chat_id=buyer_chat_id,
+                text=(
+                    "🚫 <b>ВАШ ЗАКАЗ ОТМЕНЁН</b>\n\n"
+                    f"Причина: {escape(reason)}\n\n"
+                    "Если вы уже оплатили заказ, "
+                    "обратитесь в поддержку: @TYRE229."
+                ),
+                parse_mode="HTML",
+            )
+
+            await message.reply_text(
+                f"✅ Заказ №{order_id} отменён. "
+                "Покупатель уведомлён."
+            )
+
+        except Exception:
+            logging.exception(
+                "Не удалось уведомить покупателя об отмене"
+            )
+
+            await message.reply_text(
+                f"Заказ №{order_id} отменён, "
+                "но уведомление покупателю отправить не удалось."
+            )
+
+        return
+
+    # ---------- РАССЫЛКА ----------
+
+    if context.user_data.get("broadcast_mode"):
+        if user.id not in ADMIN_IDS:
+            return
+
+        broadcast_text = (message.text or "").strip()
+
+        if not broadcast_text:
+            await message.reply_text(
+                "Сообщение пустое. Напиши текст."
+            )
+            return
+
+        context.user_data.pop("broadcast_mode", None)
+
+        try:
+            users = get_active_users()
+
+        except Exception:
+            logging.exception(
+                "Не удалось получить список пользователей"
+            )
+
+            await message.reply_text(
+                "Не удалось загрузить список получателей."
+            )
+            return
+
+        sent = 0
+        failed = 0
+
+        status_message = await message.reply_text(
+            f"📢 Начинаю рассылку. Получателей: {len(users)}"
+        )
+
+        for user_id, chat_id in users:
+            try:
+                await context.bot.send_message(
+                    chat_id=chat_id,
+                    text=broadcast_text,
+                )
+
+                sent += 1
+                await asyncio.sleep(0.05)
+
+            except RetryAfter as error:
+                delay = error.retry_after
+
+                if hasattr(delay, "total_seconds"):
+                    delay = delay.total_seconds()
+
+                await asyncio.sleep(float(delay) + 1)
+
+                try:
+                    await context.bot.send_message(
+                        chat_id=chat_id,
+                        text=broadcast_text,
+                    )
+                    sent += 1
+
+                except Forbidden:
+                    unsubscribe_user(user_id)
+                    failed += 1
+
+                except Exception:
+                    failed += 1
+                    logging.exception("Ошибка повторной отправки")
+
+            except Forbidden:
+                unsubscribe_user(user_id)
+                failed += 1
+
+            except Exception:
+                failed += 1
+                logging.exception("Ошибка рассылки")
+
+        await status_message.edit_text(
+            "✅ Рассылка завершена!\n\n"
+            f"📨 Успешно отправлено: {sent}\n"
+            f"❌ Не отправлено: {failed}\n"
+            f"👥 Всего получателей: {len(users)}"
+        )
+        return
+
+    # ---------- ПРОВЕРКА РУЧНОЙ ПАУЗЫ ----------
+
+    if sales_paused() and context.user_data.get("step") in {
+        "custom_stars",
+        "username",
+        "confirm",
+    }:
+        await message.reply_text(
+            "⏸ Продажи временно приостановлены администратором.\n"
+            "Попробуй продолжить оформление позже."
+        )
+        return
+
+    # ---------- СОБСТВЕННОЕ КОЛИЧЕСТВО ЗВЁЗД ----------
+
+    if context.user_data.get("step") == "custom_stars":
+        raw_count = (
+            (message.text or "")
+            .strip()
+            .replace(" ", "")
+        )
+
+        if not raw_count.isdigit():
+            await message.reply_text(
+                "❌ Введи количество звёзд целым числом."
+            )
+            return
+
+        custom_stars = int(raw_count)
+
+        if custom_stars < 50:
+            await message.reply_text(
+                "❌ Минимальное количество — 50 звёзд."
+            )
+            return
+
+        if custom_stars > 100000:
+            await message.reply_text(
+                "❌ Максимальное количество — 100000 звёзд."
+            )
+            return
+
+        custom_price = round(
+            custom_stars * CUSTOM_PRICE_PER_STAR
+        )
+
+        context.user_data.update({
+            "step": "username",
+            "product_type": "stars",
+            "stars": custom_stars,
+            "price": custom_price,
+            "product_name": f"{custom_stars} ⭐",
+            "product_details": (
+                f"{custom_stars} ⭐ (своё количество)"
+            ),
+        })
+
+        await message.reply_text(
+            f"Ты выбрал {custom_stars} ⭐ за {custom_price} грн.\n\n"
+            "Теперь отправь Telegram username получателя.\n"
+            "Например: @username"
+        )
+        return
+
+    # ---------- ПОЛУЧЕНИЕ USERNAME ----------
+
+    if context.user_data.get("step") != "username":
+        return
+
+    username = (message.text or "").strip()
+
+    if not re.fullmatch(r"@?[A-Za-z0-9_]{5,32}", username):
+        await message.reply_text(
+            "❌ Неверный username. Попробуй ещё раз."
+        )
+        return
+
+    if not username.startswith("@"):
+        username = "@" + username
+
+    context.user_data["buyer_username"] = username
+    context.user_data["step"] = "confirm"
+
+    keyboard = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                "✅ Подтвердить заказ",
+                callback_data="confirm",
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "❌ Отменить",
+                callback_data="cancel",
+            )
+        ],
+    ])
+
+    await message.reply_text(
+        "📋 ПРОВЕРЬ ЗАКАЗ:\n\n"
+        f"Товар: {context.user_data['product_name']}\n"
+        f"Детали: {context.user_data.get('product_details', '')}\n"
+        f"💰 Цена без копеек: {context.user_data['price']} грн\n"
+        f"👤 Username получателя: {username}\n\n"
+        "После подтверждения бот назначит точную сумму с копейками.\n"
+        "Всё правильно?",
+        reply_markup=keyboard,
+    )
+
+
+# ================== ОТМЕНА ОФОРМЛЕНИЯ ==================
+
+async def cancel_order(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    query = update.callback_query
+    await query.answer()
+
+    context.user_data.clear()
+
+    await query.message.reply_text(
+        "Заказ отменён.",
+        reply_markup=main_menu(
+            is_admin=update.effective_user.id in ADMIN_IDS
+        ),
+    )
+
+
+# ================== ОБРАБОТЧИК ОШИБОК ==================
+
+async def error_handler(
+    update: object,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    logging.error(
+        "Ошибка при обработке обновления",
+        exc_info=context.error,
+    )
+
+
+# ================== ЗАПУСК ==================
+
+def main():
+    if not TOKEN:
+        raise ValueError(
+            "Не задан BOT_TOKEN в Variables Railway"
+        )
+
+    if not ADMIN_IDS:
+        raise ValueError(
+            "Не заданы ADMIN_IDS или ADMIN_CHAT_ID в Variables Railway"
+        )
+
+    if not DATABASE_URL:
+        raise ValueError(
+            "Не задан DATABASE_URL в Variables Railway"
+        )
+
+    init_db()
+
+    app = Application.builder().token(TOKEN).build()
+
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("id", get_id))
+    app.add_handler(CommandHandler("broadcast", broadcast))
+    app.add_handler(CommandHandler("cancelbroadcast", cancel_broadcast))
+    app.add_handler(CommandHandler("stop", stop_broadcasts))
+
+    app.add_handler(CommandHandler("addaccount", add_account_command))
+    app.add_handler(CommandHandler("accounts", list_accounts_command))
+    app.add_handler(CommandHandler("accountstock", account_stock_command))
+    app.add_handler(CommandHandler("hideaccount", hide_account_command))
+    app.add_handler(CommandHandler("showaccount", show_account_command))
+    app.add_handler(CommandHandler("canceladdaccount", cancel_add_account_command))
+
+    app.add_handler(CallbackQueryHandler(
+        cancel_order,
+        pattern="^cancel$",
+    ))
+
+    app.add_handler(CallbackQueryHandler(buttons))
+
+    app.add_handler(MessageHandler(
+        filters.TEXT & ~filters.COMMAND,
+        get_text,
+    ))
+
+    app.add_error_handler(error_handler)
+
+    logging.info("TYRE229 STARS запускается через Telegram Polling")
+
+    app.run_polling(
+        allowed_updates=Update.ALL_TYPES,
+        drop_pending_updates=False,
+        bootstrap_retries=5,
+    )
+
+
+if __name__ == "__main__":
+    main()
