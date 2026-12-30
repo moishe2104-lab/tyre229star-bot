@@ -2181,23 +2181,8 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         buyer_chat_id = result[0]
 
-        # Удаляем кнопки и показываем причину в исходном сообщении заказа.
-        if admin_order_message_id and admin_order_chat_id:
-            try:
-                await context.bot.edit_message_text(
-                    chat_id=admin_order_chat_id,
-                    message_id=admin_order_message_id,
-                    text=(
-                        "🚫 ЗАКАЗ ОТМЕЧЕН КАК ОТМЕНЁН\n\n"
-                        f"Причина: {reason}"
-                    ),
-                    reply_markup=None,
-                )
-
-            except Exception:
-                logging.exception(
-                    "Не удалось обновить сообщение заказа у администратора"
-                )
+                # Карточку заказа администратора не изменяем.
+                
 
         try:
             await context.bot.send_message(
