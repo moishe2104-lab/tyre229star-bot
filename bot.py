@@ -1188,7 +1188,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     # ---------- СПОСОБЫ ОПЛАТЫ ----------
 
-    if data.startswith(("pay_card_", "pay_mono_")):
+     if data.startswith(("pay_card_", "pay_mono_")):
         try:
             order_id = int(data.rsplit("_", 1)[1])
         except ValueError:
@@ -1211,6 +1211,34 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         _, amount_kop, product_type, _ = order
         await query.answer()
+
+        payment_method = (
+            "💳 Банковская карта"
+            if data.startswith("pay_card_")
+            else "🏦 Банка Monobank"
+        )
+
+        amount_text = f"{amount_kop // 100}.{amount_kop % 100:02d} грн"
+
+        for admin_id in ADMIN_IDS:
+            try:
+                await context.bot.send_message(
+                    chat_id=admin_id,
+                    text=(
+                        f"💳 <b>ВЫБРАН СПОСОБ ОПЛАТЫ</b>\n\n"
+                        f"🆔 Заказ: №{order_id}\n"
+                        f"👤 Покупатель: {escape(user.full_name)}\n"
+                        f"ID: <code>{user.id}</code>\n"
+                        f"Способ: {payment_method}\n"
+                        f"Сумма: {amount_text}"
+                    ),
+                    parse_mode="HTML",
+                )
+            except Exception:
+                logging.exception(
+                    "Не удалось отправить способ оплаты администратору %s",
+                    admin_id,
+                )
 
         if data.startswith("pay_card_"):
             await query.message.reply_text(
