@@ -30,6 +30,8 @@ DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 MONOBANK_CARD = os.getenv("MONOBANK_CARD", "").strip()
 PRIVATBANK_CARD = os.getenv("PRIVATBANK_CARD", "").strip()
 
+MONOBANK_JAR_URL = "https://send.monobank.ua/jar/7PNEs5vpWR"
+
 # Канал, на который нужна подписка перед оформлением заказа.
 REQUIRED_CHANNEL = "@TYRE229STARS"
 REQUIRED_CHANNEL_URL = "https://t.me/TYRE229STARS"
