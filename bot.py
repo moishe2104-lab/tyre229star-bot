@@ -2463,10 +2463,13 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "❌ Максимальное количество — 100000 звёзд."
             )
             return
+        custom_price = get_custom_stars_price(custom_stars)
 
-        custom_price = round(
-            custom_stars * CUSTOM_PRICE_PER_STAR
-        )
+        if custom_price is None:
+            await message.reply_text(
+                "❌ Можно указать от 50 до 1000 звёзд."
+            )
+            return
 
         context.user_data.update({
             "step": "username",
