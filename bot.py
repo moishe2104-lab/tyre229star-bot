@@ -1808,18 +1808,20 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             ],
         ])
 
-        await query.message.reply_text(
-            f"✅ Заявка №{order_id} создана.\n\n"
-            f"Товар: {escape(title)}\n"
-            + payment_text(
-                amount_kop,
-                product_type="account",
-                delayed=delayed,
-                opening_label=opening_label,
-            ),
+              await query.message.reply_text(
+            f"✅ <b>Заявка №{order_id} создана!</b>\n\n"
+            f"Товар: {escape(title)}\n\n"
+            "Нажми кнопку ниже, чтобы выбрать способ оплаты.",
             parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton(
+                        "💳 Перейти к оплате",
+                        callback_data=f"order_pay_{order_id}",
+                    )
+                ]
+            ]),
         )
-
         for admin_id in ADMIN_IDS:
             try:
                 await context.bot.send_message(
