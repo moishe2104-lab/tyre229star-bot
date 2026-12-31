@@ -62,12 +62,12 @@ logging.basicConfig(
 
 PRICES = {
     50: 42,
-    75: 62,
+    75: 63,
     100: 81,
     150: 120,
     200: 160,
     250: 200,
-    300: 235,
+    300: 238,
     400: 310,
     500: 405,
     750: 595,
@@ -2079,15 +2079,21 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         buyer_recipient_label = "Получатель"
 
-        await query.message.reply_text(
-            f"✅ Заказ №{order_id} оформлен!\n\n"
-            f"Товар: {product_name}\n"
-            f"{buyer_recipient_label}: <code>{escape(username)}</code>\n\n"
-            + payment_text(
-                amount_kop,
-                product_type,
-                delayed=delayed_order,
-                opening_label=opening_label,
+               await query.message.reply_text(
+            f"✅ <b>Заказ №{order_id} оформлен!</b>\n\n"
+            f"Товар: {escape(product_name)}\n"
+            f"Получатель: <code>{escape(username)}</code>\n\n"
+            "Нажми кнопку ниже, чтобы выбрать способ оплаты.",
+            parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton(
+                        "💳 Перейти к оплате",
+                        callback_data=f"order_pay_{order_id}",
+                    )
+                ]
+            ]),
+        )
             ),
             parse_mode="HTML",
         )
