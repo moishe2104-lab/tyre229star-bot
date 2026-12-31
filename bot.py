@@ -851,7 +851,43 @@ def payment_text(
         lines.extend(["", delivery_text])
 
     return "\n".join(lines)
+    
+def payment_methods_keyboard(order_id):
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                "💳 Оплатить банковской картой",
+                callback_data=f"pay_card_{order_id}",
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "🏦 Оплатить через банку Monobank",
+                callback_data=f"pay_mono_{order_id}",
+            )
+        ],
+    ])
 
+
+def get_payment_order(order_id, user_id):
+    with db_connect() as conn:
+        return conn.execute("""
+            SELECT chat_id, amount_kop, product_type, status
+            FROM orders
+            WHERE id = %s AND user_id = %s
+        """, (order_id, user_id)).fetchone()
+
+
+def jar_payment_text(amount_kop):
+    return (
+        "🏦 <b>ОПЛАТА ЧЕРЕЗ БАНКУ MONOBANK</b>\n\n"
+        f"💰 <b>К ОПЛАТЕ: {format_amount(amount_kop)} грн</b>\n\n"
+        "🚨 <b>ВАЖНО! ПЕРЕВОДИ ТОЧНО УКАЗАННУЮ СУММУ, "
+        "ВКЛЮЧАЯ КОПЕЙКИ. НЕ ОКРУГЛЯЙ ЕЁ!</b>\n\n"
+        "⚠️ <b>ИНАЧЕ ПЛАТЁЖ МОЖЕТ НЕ ИДЕНТИФИЦИРОВАТЬСЯ "
+        "И ЗАКАЗ НЕ БУДЕТ ВЫПОЛНЕН.</b>\n\n"
+        "После оплаты дождись проверки администратором."
+    )
 
 # ================== КОМАНДЫ ==================
 
