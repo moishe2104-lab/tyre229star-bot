@@ -1808,7 +1808,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             ],
         ])
 
-              await query.message.reply_text(
+                    await query.message.reply_text(
             f"✅ <b>Заявка №{order_id} создана!</b>\n\n"
             f"Товар: {escape(title)}\n\n"
             "Нажми кнопку ниже, чтобы выбрать способ оплаты.",
@@ -1822,6 +1822,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 ]
             ]),
         )
+
         for admin_id in ADMIN_IDS:
             try:
                 await context.bot.send_message(
@@ -1829,7 +1830,6 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     text=admin_text,
                     reply_markup=admin_keyboard,
                 )
-
             except Exception:
                 logging.exception(
                     "Не удалось отправить заявку админу %s",
