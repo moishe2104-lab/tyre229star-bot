@@ -2104,7 +2104,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ])
 
     
-               await query.message.reply_text(
+        await query.message.reply_text(
             f"✅ <b>Заказ №{order_id} подтверждён!</b>\n\n"
             f"Товар: {escape(product_name)}\n"
             f"Получатель: <code>{escape(username)}</code>\n\n"
