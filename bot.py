@@ -1186,9 +1186,9 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             reply_markup=payment_methods_keyboard(order_id),
         )
         return
-    # ---------- СПОСОБЫ ОПЛАТЫ ----------
+      # ---------- СПОСОБЫ ОПЛАТЫ ----------
 
-           if data.startswith(("pay_card_", "pay_mono_")):
+    if data.startswith(("pay_card_", "pay_mono_")):
         try:
             order_id = int(data.rsplit("_", 1)[1])
         except ValueError:
