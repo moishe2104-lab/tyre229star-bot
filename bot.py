@@ -2077,9 +2077,9 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             ],
         ])
 
-        buyer_recipient_label = "Получатель"
+       buyer_recipient_label = "Получатель"
 
-               await query.message.reply_text(
+        await query.message.reply_text(
             f"✅ <b>Заказ №{order_id} оформлен!</b>\n\n"
             f"Товар: {escape(product_name)}\n"
             f"Получатель: <code>{escape(username)}</code>\n\n"
@@ -2093,9 +2093,6 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     )
                 ]
             ]),
-        )
-            ),
-            parse_mode="HTML",
         )
 
         for admin_id in ADMIN_IDS:
