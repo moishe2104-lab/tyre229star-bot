@@ -1143,7 +1143,33 @@ async def cancel_add_account_command(
 async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     data = query.data or ""
-    user = update.effective_user
+    user = update.effective_user    # ---------- ПЕРЕХОД К ВЫБОРУ ОПЛАТЫ ----------
+
+    if data.startswith("order_pay_"):
+        try:
+            order_id = int(data.rsplit("_", 1)[1])
+        except ValueError:
+            await query.answer("Неверный номер заказа.", show_alert=True)
+            return
+
+        order = get_payment_order(order_id, user.id)
+
+        if not order or order[3] != "pending":
+            await query.answer(
+                "Заказ не найден или уже обработан.",
+                show_alert=True,
+            )
+            return
+
+        await query.answer()
+
+        await query.message.reply_text(
+            "💳 <b>ВЫБЕРИ СПОСОБ ОПЛАТЫ</b>\n\n"
+            "Выбери удобный вариант:",
+            parse_mode="HTML",
+            reply_markup=payment_methods_keyboard(order_id),
+        )
+        return
     # ---------- СПОСОБЫ ОПЛАТЫ ----------
 
     if data.startswith(("pay_card_", "pay_mono_")):
