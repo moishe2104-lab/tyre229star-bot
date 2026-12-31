@@ -1790,7 +1790,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 if delayed else ""
             )
             + "Проверь поступление оплаты вручную. "
-            "Не запрашивай у покупателя коды входа или пароли."
+                       "Не запрашивай у покупателя коды входа или пароли."
         )
 
         admin_keyboard = InlineKeyboardMarkup([
@@ -1808,7 +1808,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             ],
         ])
 
-                    await query.message.reply_text(
+        await query.message.reply_text(
             f"✅ <b>Заявка №{order_id} создана!</b>\n\n"
             f"Товар: {escape(title)}\n\n"
             "Нажми кнопку ниже, чтобы выбрать способ оплаты.",
