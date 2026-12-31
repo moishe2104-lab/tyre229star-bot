@@ -1188,18 +1188,24 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     # ---------- СПОСОБЫ ОПЛАТЫ ----------
 
-     if data.startswith(("pay_card_", "pay_mono_")):
+       if data.startswith(("pay_card_", "pay_mono_")):
         try:
             order_id = int(data.rsplit("_", 1)[1])
         except ValueError:
-            await query.answer("Неверный номер заказа.", show_alert=True)
+            await query.answer(
+                "Неверный номер заказа.",
+                show_alert=True,
+            )
             return
 
         try:
             order = get_payment_order(order_id, user.id)
         except Exception:
             logging.exception("Ошибка получения заказа")
-            await query.answer("Ошибка базы данных.", show_alert=True)
+            await query.answer(
+                "Ошибка базы данных.",
+                show_alert=True,
+            )
             return
 
         if not order or order[3] != "pending":
@@ -1218,7 +1224,10 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             else "🏦 Банка Monobank"
         )
 
-        amount_text = f"{amount_kop // 100}.{amount_kop % 100:02d} грн"
+        amount_text = (
+            f"{amount_kop // 100}."
+            f"{amount_kop % 100:02d} грн"
+        )
 
         for admin_id in ADMIN_IDS:
             try:
@@ -1259,6 +1268,55 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 ]
             ]),
         )
+        return
+
+    # ---------- АДМИНСКИЙ КАТАЛОГ АККАУНТОВ ----------
+
+    if data in {"account_admin_add", "account_admin_list"}:
+        if user.id not in ADMIN_IDS:
+            await query.answer(
+                "Доступно только администратору.",
+                show_alert=True,
+            )
+            return
+
+        await query.answer()
+
+        if data == "account_admin_add":
+            context.user_data["account_add_step"] = "title"
+            context.user_data.pop("account_add_data", None)
+
+            await query.message.reply_text(
+                "Введи название позиции каталога (до 100 символов).\n"
+                "Для отмены: /canceladdaccount"
+            )
+
+        else:
+            rows = get_account_products(available_only=False)
+
+            if not rows:
+                await query.message.reply_text(
+                    "Каталог пуст. Добавить: /addaccount"
+                )
+                return
+
+            lines = ["📋 <b>КАТАЛОГ АККАУНТОВ</b>", ""]
+
+            for product_id, title, description, price, stock, active in rows:
+                state = "🟢 активен" if active else "⚪ скрыт"
+
+                lines.append(
+                    f"<b>#{product_id} — {escape(title)}</b>\n"
+                    f"Описание: {escape(description)}\n"
+                    f"Цена: {price} грн\n"
+                    f"В наличии: {stock}\n"
+                    f"Статус: {state}\n"
+                )
+
+            await query.message.reply_text(
+                "\n".join(lines),
+                parse_mode="HTML",
+            )
         return
     # ---------- АДМИНСКИЙ КАТАЛОГ АККАУНТОВ ----------
 
