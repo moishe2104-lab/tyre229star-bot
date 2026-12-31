@@ -1144,7 +1144,52 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     data = query.data or ""
     user = update.effective_user
+    # ---------- СПОСОБЫ ОПЛАТЫ ----------
 
+    if data.startswith(("pay_card_", "pay_mono_")):
+        try:
+            order_id = int(data.rsplit("_", 1)[1])
+        except ValueError:
+            await query.answer("Неверный номер заказа.", show_alert=True)
+            return
+
+        try:
+            order = get_payment_order(order_id, user.id)
+        except Exception:
+            logging.exception("Ошибка получения заказа")
+            await query.answer("Ошибка базы данных.", show_alert=True)
+            return
+
+        if not order or order[3] != "pending":
+            await query.answer(
+                "Заказ не найден или уже обработан.",
+                show_alert=True,
+            )
+            return
+
+        _, amount_kop, product_type, _ = order
+        await query.answer()
+
+        if data.startswith("pay_card_"):
+            await query.message.reply_text(
+                payment_text(amount_kop, product_type),
+                parse_mode="HTML",
+            )
+            return
+
+        await query.message.reply_text(
+            jar_payment_text(amount_kop),
+            parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton(
+                        "🏦 Открыть банку Monobank",
+                        url=MONOBANK_JAR_URL,
+                    )
+                ]
+            ]),
+        )
+        return
     # ---------- АДМИНСКИЙ КАТАЛОГ АККАУНТОВ ----------
 
     if data in {"account_admin_add", "account_admin_list"}:
