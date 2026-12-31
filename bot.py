@@ -62,10 +62,10 @@ logging.basicConfig(
 
 PRICES = {
     50: 42,
-    75: 63,
+    75: 62,
     100: 81,
     150: 122,
-    200: 163,
+    200: 162,
     250: 200,
     300: 238,
     400: 310,
@@ -73,8 +73,24 @@ PRICES = {
     750: 595,
     1000: 808,
 }
+def get_custom_stars_price(stars):
+    prices = sorted(PRICES.items())
 
-CUSTOM_PRICE_PER_STAR = 0.80
+    if stars < 50 or stars > 1000:
+        return None
+
+    for i in range(len(prices) - 1):
+        stars1, price1 = prices[i]
+        stars2, price2 = prices[i + 1]
+
+        if stars1 <= stars <= stars2:
+            price = price1 + (
+                (price2 - price1) * (stars - stars1)
+                / (stars2 - stars1)
+            )
+            return round(price)
+
+    return None
 
 # ================== ПОДАРКИ ==================
 
