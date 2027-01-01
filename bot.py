@@ -2540,9 +2540,9 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return
 
-        custom_stars = int(raw_count)
+            custom_stars = int(raw_count)
 
-               if custom_stars < 50 or custom_stars > 10000:
+        if custom_stars < 50 or custom_stars > 10000:
             await message.reply_text(
                 "❌ Можно указать от 50 до 10000 звёзд."
             )
@@ -2557,7 +2557,6 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return
 
-        
         context.user_data.update({
             "step": "username",
             "product_type": "stars",
