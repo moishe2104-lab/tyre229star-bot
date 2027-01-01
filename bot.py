@@ -76,7 +76,7 @@ PRICES = {
 def get_custom_stars_price(stars):
     prices = sorted(PRICES.items())
 
-    if stars < 50 or stars > 1000:
+    if stars < 50 or stars > 10000:
         return None
 
     for i in range(len(prices) - 1):
@@ -90,8 +90,12 @@ def get_custom_stars_price(stars):
             )
             return round(price)
 
-    return None
+    last_stars, last_price = prices[-1]
 
+    if stars > last_stars:
+        return round(last_price * stars / last_stars)
+
+    return None
 # ================== ПОДАРКИ ==================
 
 GIFTS = [
