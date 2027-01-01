@@ -2549,7 +2549,8 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "❌ Максимальное количество — 100000 звёзд."
             )
             return
-        custom_price = get_custom_stars_price(custom_stars)
+              custom_price = get_custom_stars_price(custom_stars)
+        print("ПРОВЕРКА ЦЕНЫ:", custom_stars, custom_price)
 
         if custom_price is None:
             await message.reply_text(
