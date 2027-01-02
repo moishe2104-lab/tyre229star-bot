@@ -2514,7 +2514,7 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # ---------- ПРОВЕРКА РУЧНОЙ ПАУЗЫ ----------
 
-    if sales_paused() and context.user_data.get("step") in {
+        if sales_paused() and context.user_data.get("step") in {
         "custom_stars",
         "username",
         "confirm",
@@ -2540,7 +2540,7 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return
 
-            custom_stars = int(raw_count)
+        custom_stars = int(raw_count)
 
         if custom_stars < 50 or custom_stars > 10000:
             await message.reply_text(
@@ -2568,6 +2568,12 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             ),
         })
 
+        await message.reply_text(
+            f"Ты выбрал {custom_stars} ⭐ за {custom_price} грн.\n\n"
+            "Теперь отправь Telegram username получателя.\n"
+            "Например: @username"
+        )
+        return
         await message.reply_text(
             f"Ты выбрал {custom_stars} ⭐ за {custom_price} грн.\n\n"
             "Теперь отправь Telegram username получателя.\n"
