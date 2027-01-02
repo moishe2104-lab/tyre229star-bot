@@ -2009,7 +2009,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         await query.message.reply_text(
             "✍️ Введи количество звёзд (минимум 50).\n\n"
-            "💰 Цена — 0,80 грн за 1 звезду."
+            "💰 Цена — 0,81 грн за 1 звезду."
         )
 
     elif data == "gifts":
