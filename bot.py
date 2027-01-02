@@ -2512,9 +2512,9 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    # ---------- ПРОВЕРКА РУЧНОЙ ПАУЗЫ ----------
+      # ---------- ПРОВЕРКА РУЧНОЙ ПАУЗЫ ----------
 
-        if sales_paused() and context.user_data.get("step") in {
+    if sales_paused() and context.user_data.get("step") in {
         "custom_stars",
         "username",
         "confirm",
@@ -2574,13 +2574,6 @@ async def get_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "Например: @username"
         )
         return
-        await message.reply_text(
-            f"Ты выбрал {custom_stars} ⭐ за {custom_price} грн.\n\n"
-            "Теперь отправь Telegram username получателя.\n"
-            "Например: @username"
-        )
-        return
-
     # ---------- ПОЛУЧЕНИЕ USERNAME ----------
 
     if context.user_data.get("step") != "username":
